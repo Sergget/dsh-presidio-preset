@@ -16,7 +16,7 @@
 
 ## 2. 关键决策（含理由）
 
-1. **分词基准 = Python「无 jieba fallback」模式**。jieba 0.42.1 是 `pyproject.toml` 的 optional 依赖；`segmentation.py:5` 明确设计无 jieba 时回退启发式；`tests/test_roster_person.py` 双模式均通过。Node 对齐 fallback 分支：`boundaries()`/`pos_tokens()` 恒 null、`is_common_word()` 恒 false；等价性 golden 用 Python 强制 `segmentation._HAS_JIEBA=False` 生成。**代价**：生产装 jieba 时 Python 版精度略高（nr/ns 词性过滤），已知且可接受——Node 版满足全部回归用例。
+1. **分词基准 = Python「无 jieba fallback」模式**。`node_pii/recognizers.mjs` 固定 `boundaries()`/`posTokens()` 恒 null、`isCommonWord()` 恒 false，等价性 golden 即按该基准生成。**jieba 已不可用**：`pyproject.toml` 的 optional `segment` 依赖随 Python 引擎一并删除，Node 侧也不引入 nodejieba 等 npm 包，故 Python 版曾有的 nr/ns 词性过滤增益在此**永久放弃**——Node 版满足全部回归用例。
 2. **索引口径：JS UTF-16 code unit**。中文均在 BMP，与 Python 字符下标等价；emoji 增补平面未做代理对拆分（基准无此场景）。
 3. **事务语义：显式 BEGIN/COMMIT**。node:sqlite 默认 autocommit；`db.mjs` 显式维护事务边界以复刻 `addMapping(commit=false) + commit()` 批量提交。
 4. **Windows ACL：与 Python `_harden` 完整 parity**（2026-11-20 复审 S5 升级修复后）。`db.mjs` 移植 `db.py:15-67` 全语义：`icacls /inheritance:r /grant:r`（当前用户+SYSTEM+Administrators）、回读验证、失败回滚继承；实测临时库收紧后 ACL 只剩 3 个主体。早期"仅告警"口径已作废。
@@ -55,10 +55,11 @@
 
 ## 4. 接口契约（签名摘要）
 
-> 完整语义逐字对齐 `presidio_pii/` 对应 Python 模块；此处只列签名。
+> 完整语义在迁移期逐字对齐原 `presidio_pii/` 对应 Python 模块（该包已于 `9df5a8d` 删除，
+> 对照请查 `master` 分支）；此处只列签名。
 
 - `normalize.mjs`：`class NormalizedText { constructor(text); get text; get origin: number[]; get spans; get changed; back(start, end) }`；`toOriginal(start, end, origin, spans)`。属性名是 `.text`（对齐 `normalize.py:146`），`.origin` 是原文下标数组。
-- `recognizers.mjs`：`class RecognizerResult { constructor(start, end, entity_type, score, recognizer?) }`（原文坐标）；`loadAssets(repoDir)` 读 `presidio_pii/assets/{surnames,admin_areas,titles}.txt`；`getChineseRecognizers(assets)` 返回 15 个识别器，统一 `analyze(text): RecognizerResult[]`（engine 侧兼容 `rec.analyze ?? rec.entities`）。词表集合经 `SURNAME_SETS`（WeakMap 按 assets 缓存）复用。
+- `recognizers.mjs`：`class RecognizerResult { constructor(start, end, entity_type, score, recognizer?) }`（原文坐标）；`loadAssets(repoDir)` 读 `assets/{surnames,admin_areas,titles}.txt`（兼容顶层与插件内布局）；`getChineseRecognizers(assets)` 返回 15 个识别器，统一 `analyze(text): RecognizerResult[]`（engine 侧兼容 `rec.analyze ?? rec.entities`）。词表集合经 `SURNAME_SETS`（WeakMap 按 assets 缓存）复用。
 - `custom_rules.mjs`：`class CustomRuleSet { constructor({strict?, repoDir?}); refresh(): boolean; get rules; get entityTypes; entityPriorities() }`。JSON 规则字段 `{name, entity_type, score, context_hint?, negative_hint?, priority(0-99 默认99)}`；捕获组取 group1；前方 20 字符 hints 窗口。`.py` 代码规则忽略并告警。
 - `db.mjs`：`class SessionRegistry { constructor(dbPath); createSession(); addMapping(sid, docId, idx, ptype, placeholder, original, commit=true); commit(); getRestoreMap(sid, docId?); getMaxSeq(sid, ptype); deleteSession(sid); close() }`。
 - `journal.mjs`：`class JsonlJournal { constructor(path, maxBytes=0); record(event, fields); readAll() }`。
@@ -84,7 +85,7 @@
 | 2 | JSON-RPC 协议一致 | ✅ 3/3 | `node tests/node/protocol-smoke.mjs` → `PROTOCOL_SMOKE: 3/3 passed` |
 | 3 | JS 插件烟测 | ✅ 全绿 | `plugin_jobs` / `plugin_display` / `plugin_terms`（75/75）ALL PASS |
 | 4 | install.ps1 去 Python | ✅ | 真跑 exit=0；`verify_install.ps1` PASS=4 FAIL=0 SKIP=1 |
-| 5 | pytest 保持绿 | ✅ 260 passed | Python 引擎保留（等价性基准与 CLI 仍需） |
+| 5 | Python 全量测试 | ⛔ 已随 Python 引擎退役 | `presidio_pii/`、`tests/*.py` 于提交 `9df5a8d` 删除，Python 测试不再作为验收项 |
 | 6 | 报告落盘 | ✅ | 本文档（原四份已归档） |
 
 ## 7. 审查处置记录（2026-11-20 复审）
@@ -109,7 +110,7 @@
 
 - **jieba 精度增益**：不在范围，永久采用 fallback 模式（见 §2.1）。
 - **Python 代码规则（`.py` 自定义 analyze()）**：Node 无法等价执行，忽略并告警；JSON 正则规则完整支持。实际使用 `.py` 规则需人工转写为 JSON。
-- **CLI Office 文档脱敏**（`python -m presidio_pii.cli`）：不在迁移范围（独立 CLI 功能，依赖 python-docx/pptx/openpyxl），保留 Python 脚本，不影响 guard 零 Python 目标。
+- **CLI Office 文档脱敏**（原 `python -m presidio_pii.cli`）：**已整体移除**。迁移初期曾计划保留 Python CLI 作为独立功能，但后续提交 `9df5a8d` 决定让 Node 引擎成为唯一运行时，连带删除 `presidio_pii/`、`pyproject.toml` 与 `release/` 下的 wheel。现在 `.docx`/`.xlsx`/`.pptx` 无任何解析能力，需用户先另存为文本格式。历史实现见 `master` 分支。
 - emoji 增补平面代理对未拆分（基准无此场景，可追加）。
 
 ## 9. 配置与环境变量

@@ -38,15 +38,13 @@ disable-model-invocation: false
 - `preset.json`：启用的 `entity_types` 与 `whitelist_path`（每行一个白名单词，`#` 开头为注释；相对路径相对数据目录解析）。
 - `sessions.db` / `hook_log.jsonl`：会话映射数据库与审计日志，绝不提交或外传。
 
-## 四、可选补充：仓库内 Python CLI（仅开发仓库处理 Office 二进制时）
+## 四、Office 二进制文档
 
-若当前在源仓库中需要离线批量处理 `.docx` / `.xlsx` / `.pptx` 二进制文档，可显式指定仓库根路径运行：
+本插件只按 UTF-8 读取纯文本。遇到 `.docx` / `.xlsx` / `.pptx` / `.pdf` 时：
 
-```powershell
-# 在源码仓库根目录执行（相对当前目录，不硬编码机器路径）
-python -m presidio_pii.cli redact <文档路径> -d .\.pii_presidio_store\out
-python -m presidio_pii.cli restore .\.pii_presidio_store\out\<文档名> -d .\.pii_presidio_store\restored
-```
+- 不要用 shell 命令直接 `cat`/`Get-Content` 这类二进制文件——那是乱码与脱敏绕过的主要来源。
+- 也不要尝试 `python -m presidio_pii.cli` 之类的 Python CLI：Python 引擎已退役，该路径不存在。
+- 正确做法是让用户先用 Office/WPS 另存为 `.txt`/`.md`/`.csv`，或用本地工具转成文本，再用 `read_redacted` 读取。
 
 ## 五、安全边界
 

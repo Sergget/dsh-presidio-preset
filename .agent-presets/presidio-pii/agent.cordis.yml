@@ -1,9 +1,10 @@
 # The `presidio-pii` agent preset: DSH 敏感文档 PII 脱敏工作流。
 #
 # 架构契约（遵循 DSH agent-preset 规范）：
-#   - 本 preset 采用 CLI 脱敏工作流，不是透明拦截：agent 处理含 PII 的文档/文本时，
-#     先运行 `python -m presidio_pii.cli` 脱敏，再把脱敏结果送入 LLM 上下文，
-#     响应返回后按 mapping 还原。请求改写型 hook（原仓库 preset.json 方案）
+#   - 本 preset 采用「工具面收窄 + 结果拦截」工作流：文件访问收窄到
+#     dsh-presidio-pii/fs 四件套（read_redacted / write_raw / restore / ls），
+#     guard 插件在 tools/post-execute 上把工具结果里的 PII 替换为占位符，
+#     模型上下文只见到 ⟦PII:TYPE:NNNN⟧。请求改写型 hook（原仓库 preset.json 方案）
 #     与本机 dsh 0.2.x 架构不兼容（LLM 请求深度冻结，扩展只读）。
 #   - 本 preset 不拥有 registries、sandbox、approval、persistence、model route——
 #     这些由 host composition 持有。service row 必须置于带 `isolate` realm 的 group 内。
@@ -27,39 +28,36 @@
       1. Detect. Scan user-provided text, files, and documents for PII
          (names, ID numbers, phone numbers, emails, addresses, bank cards,
          credit codes, passports, license plates, IP/MAC, organizations).
-      2. Redact. Run `python -m presidio_pii.cli redact <file>` (txt/md/docx/
-         xlsx/pptx/csv/json/xml/html supported) to produce a redacted copy and
-         its mapping file. For plain snippets use
-         `python -m presidio_pii.cli` with stdin or a temp file. NEVER paste
-         raw PII into a prompt, tool call, or external service.
+      2. Redact. Read files ONLY through `read_redacted` (the sole read
+         entry point) — it returns content with PII already replaced by
+         ⟦PII:TYPE:NNNN⟧ placeholders. NEVER paste raw PII into a prompt,
+         tool call, or external service. For Office binaries ask the user to
+         save as .txt/.md/.csv first; this preset cannot parse .docx/.xlsx/.pptx.
       3. Use the redacted text as the working copy for all downstream
          processing, LLM context, and tool I/O.
-      4. Restore. After processing, run
-         `python -m presidio_pii.cli restore <redacted-file>` to rebuild the
-         original text. Verify lossless restoration before delivering.
-      5. Audit. Keep the mapping/session files inside `.pii_presidio_store/`
-         (gitignored). Never commit PII, mapping files, or hook logs.
+      4. Restore. Write files with `write_raw` (it restores placeholders to
+         plaintext automatically and refuses text that still contains
+         unresolvable placeholders). Use `restore` for user-facing display only.
+      5. Audit. Keep the mapping/session files inside the plugin data
+         directory (gitignored). Never commit PII, mapping files, or hook logs.
 
       Windows host notes: exactly ONE shell tool `pwsh` is mounted (never
-      call `bash`). Python 3.13 is on PATH; the presidio-pii package must be
-      pip-installed once (see the presidio-pii skill). CLI commands use
+      call `bash`). Node ≥22.5 is the runtime — there is no Python engine and
+      no CLI to invoke (see the presidio-pii skill). CLI commands use
       PowerShell syntax and Windows paths.
 
       Sandboxed execution rules (mandatory on this host):
-      1. Do NOT rely on the current working directory. The engine is installed
-         (pip package `presidio-pii-dsh`), but any command that writes into
-         `.pii_presidio_store/` under the CWD will fail with PermissionError.
-         Always pass ABSOLUTE paths derived from the repository root of the
-         checkout containing this preset (do not assume a fixed author path).
-      2. Create output directories with `pwsh` (New-Item -ItemType Directory)
-         BEFORE running the CLI or verify_check.py. A Python child process
-         cannot write into a directory it created itself in this sandbox.
+      1. Do NOT rely on the current working directory; pass absolute paths
+         derived from the repository root of the checkout containing this
+         preset (do not assume a fixed author path).
+      2. Reads and writes go through the four-tool surface; do not attempt to
+         bypass it with shell redirection.
       3. Keep every artifact (redacted output, mapping CSV, session CSV, log,
-         db) under <repo-root>/.pii_presidio_store/ of this checkout. Never
-         write artifacts into the user's project directory.
+         db) under the plugin data directory. Never write artifacts into the
+         user's project directory.
 
       When the user asks about redaction capabilities, entities, custom
-      rules, or whitelists, load the `presidio-pii` skill for the exact CLI
+      rules, or whitelists, load the `presidio-pii` skill for the exact
       reference instead of answering from memory.
 
       Global Response Requirements:

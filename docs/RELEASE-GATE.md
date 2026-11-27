@@ -1,11 +1,22 @@
-# 发布门禁清单（v0.1.0）
+# 发布门禁清单
 
 用途：上线前逐项勾选。每项写明**判定标准**、**当前状态**、**证据位置**。
-状态取值：`PASS` / `FAIL` / `SKIP`（无法执行，如离线/待决策）/ `MANUAL`（需人工操作，如重启 DSH）/ `BLOCKED`（等用户决策）/ `PENDING`（未验证）。与 `tools/release_gate.py` 输出一致。
+状态取值：`PASS` / `FAIL` / `SKIP`（无法执行，如离线/待决策）/ `MANUAL`（需人工操作，如重启 DSH）/ `BLOCKED`（等用户决策）/ `PENDING`（未验证）/ `RETIRED`（判据随 Python 引擎退役，不再适用）。
 
 判定原则：宁可标 SKIP/MANUAL/BLOCKED/PENDING，不用"看起来能用"凑 PASS；任何靠降级依赖绕过的项一律记 FAIL。
 
-> **运行时口径更新（2026-11-20，Node 引擎迁移）**：guard 插件的脱敏服务已从 spawn Python `presidio_pii/server.py` 切换为 spawn Node `node_pii/server.mjs`（零 npm 依赖；等价性 41/41、协议 smoke 3/3，详见 [NODE-ENGINE.md](NODE-ENGINE.md)）。门禁判据本身不变——#1/#3/#5 等仍以「脱敏行为」为准；`presidio_pii/` Python 引擎保留作为等价性基准与 CLI Office 文档用途，`python -m pytest` 与 `python tools/release_gate.py` 照常运行。fail-closed 语义不变（spawn 失败/退出/超时 → 阻断）。
+> **⚠️ 重大口径变更（Python 引擎退役，提交 `9df5a8d`）**：Node 引擎已成为**唯一运行时**。
+> `presidio_pii/`、`tests/*.py`、`tools/*.py`、`pyproject.toml`、`release/*.whl` 与
+> `tools/release_gate.py` 本体均已删除。因此：
+>
+> - **不再有可执行的自动化门禁脚本**。当前可跑的是 `tools/verify_install.ps1`、
+>   `tools/check_phase1_gates.mjs`、`tools/check_paths.ps1` 与 `tests/node|cjs` 系列。
+> - 依赖 Python 工具的判据标为 **RETIRED**：旧证据保留在本文中作为历史记录，
+>   不再构成当前发布依据。
+> - 仍然适用且已用 Node 链路复核的判据：#1、#2、#3（仅纯文本）、#4、#5（仅文本类）、
+>   #7、#11、#13、#14。
+>
+> 新的 Node 单运行时门禁判据正在重写中，未完成前**不应据此清单宣称可发布**。
 
 ---
 
@@ -15,18 +26,18 @@
 |---|---|---|
 | 1 | 读取侧拦截（引擎/插件层） | PASS |
 | 2 | 读取侧拦截（DSH 进程内 E2E） | PASS（2026-11-10 重启后 9 步实测，等价口径见 §2） |
-| 3 | redact→restore 无损（md + office 三格式） | PASS |
+| 3 | redact→restore 无损（**仅纯文本**） | PASS（Office 三格式能力已随 Python 退役，见 §3） |
 | 4 | 自动 restore 接线（模型回复侧） | PASS（2026-11-10 拍板方案 B 并实现：显示侧还原） |
-| 5 | 格式覆盖面 | PASS（文本类 + pwsh 前台 + job_output/job_list） |
-| 6 | 依赖漏洞 | FAIL（2026-11-16 复核：环境 `opentelemetry-api 1.45.1` 报 `CVE-2026-126360`，修法 1.45.2；与本轮代码无关，见 §6） |
+| 5 | 格式覆盖面 | PASS（仅文本类 + pwsh 前台 + job_output/job_list） |
+| 6 | 依赖漏洞 | **RETIRED**（判据基于 pip-audit 对本 Python 包集合；运行时已零 Python 依赖） |
 | 7 | 密钥扫描（工作树 + 历史） | PASS |
-| 8 | 单元测试套件 | PASS（2026-11-16：222 passed，含用户屏蔽词 9 条；深夜 FP 修复后 228 passed） |
-| 9 | 可复现安装（wheel + 干净环境） | PASS |
-| 10 | 源码可溯源（origin 含 HEAD / 产物清单） | PASS（A：origin 已含 HEAD，2026-11-10 推送） |
+| 8 | 单元测试套件 | **RETIRED**（`pytest` 套件已删除；现由 `tests/node` + `tests/js` 承担，见 §8） |
+| 9 | 可复现安装（wheel + 干净环境） | **RETIRED**（`pyproject.toml` 与 wheel 已删除；现为 Node 直接加载，无构建产物） |
+| 10 | 源码可溯源（origin 含 HEAD / 产物清单） | **RETIRED**（清单 `release/*.json` 已删除；溯源改由 git 提交本身承担） |
 | 11 | 仓库不落真实 PII / 映射库 | PASS |
-| 12 | 外部语料（网络下载）回归 | PASS（离线时 SKIP） |
+| 12 | 外部语料（网络下载）回归 | **RETIRED**（`tools/external_corpus_check.py` 已删除；Office 语料管道随之失效） |
 | 13 | Phase1 最小工具面（门禁①②③） | PASS（四件套挂载、shell/直读面移除；GATE_PHASE1_DONE） |
-| 14 | 生产配置实体类型接线（双端 hooks） | PASS（2026-11-20 新增；事故后补门禁，只走生产路径，不再用测试内显式传规则的自证口径） |
+| 14 | 生产配置实体类型接线 | PASS（2026-11-20 新增；事故后补门禁。Python 侧校验脚本已删，现由 `tests/node/preset-runtime-types.mjs` 单独覆盖） |
 
 > **本轮修复（2026-11-16，人名泄漏 + meta.lines 原文）**：会话 `session-18565589-7045-4c0a-aedd-852209df044d` 暴露两条独立缺陷并已修复。
 > (A) 新版 `read` 的 `tool/result.meta.lines` 直接派生自 canonical `value.lines`（48 行原文），而 `tools/post-execute` 只改 `content` 碰不到 `meta` → 模型看到占位符，但 session log 与 GUI 卡片仍留明文。修法：插件用 `redactValueLeaves()` 递归把 `result.value` 的原文替换成占位符，返回公开的 `{kind:"accept", value}` 决策；`pipeline.js createSuccessResult()` 用新 value 重跑 `render` + `presentationMeta`，content / meta.lines / meta.path 一起脱敏。仅当检测到 PII 且工具带 `meta` 时走此路径（无 PII 零 schema 风险），shell+job 保持原 content 路径以保留截断/非文本标记；`redact()` 恒发 `mode:"full"` 拿原文映射，`PII_GUARD_DISPLAY=mask` 时显示侧打码由 Node 侧 `displayValue()` 复刻。
@@ -94,7 +105,12 @@
 | `testdata_v2/report/report-07.pptx` | 19 | True | 13 | 0 |
 
   - 纯文本：`paper-01.md` redact→restore 后 SHA256 相同（`md_byte_identical=True`）
-  - 映射落盘载体：`<产物>.mapping.csv`（`presidio_pii/cli.py` 导出），restore 优先读它，脱敏目录可整体搬运
+  - 映射落盘载体：`<产物>.mapping.csv`（原 `presidio_pii/cli.py` 导出，**已随 CLI 退役**），restore 优先读它，脱敏目录可整体搬运
+
+> **⚠️ RETIRED（2026-11-27）**：上表的 office 三格式（docx/xlsx/pptx）能力随 `presidio_pii/documents.py`
+> 一并删除，`tools/verify_check.py` 也已不存在。Node 引擎只处理纯文本，
+> `.docx`/`.xlsx`/`.pptx` 现在**无任何解析能力**。当前适用判据仅剩纯文本一项，
+> 由 `node tests/node/protocol-smoke.mjs` 与 `node tests/node/engine-equivalence.mjs` 覆盖。
 
 ## 4. 自动 restore 接线（模型回复侧）
 
@@ -108,10 +124,9 @@
     - `shellDisabled`（Shell 守卫总开关）：`true` 时整个进程不拦截 shell/后台任务。
     - `shellAllowlist`（Shell 命令白名单）：RegExp source，仅对 pwsh 生效；前端 `new RegExp` 预校验，非法正则拒绝保存。
     - **即时生效**：guard 插件每次事件按 mtime+size 读取该文件并缓存，改完下一次工具调用即生效，无需重启 DSH；文件缺失或字段缺省时回退到进程启动时的 env 值（`PII_GUARD_DISPLAY` / `PII_GUARD_FAIL_OPEN` / `PII_GUARD_SHELL` / `PII_GUARD_SHELL_ALLOWLIST`），保持旧部署语义。
-  - `server.py` 新增 `op=restore` 协议与 redact 响应的**增量 map 下发**（只含本次新增映射；mask 模式下发打码值）。映射键口径与 `before_llm` 一致（`hooks.session_id()` 哈希）。
+  - `server.mjs` 新增 `op=restore` 协议与 redact 响应的**增量 map 下发**（只含本次新增映射；mask 模式下发打码值）。映射键口径与 `before_llm` 一致（`hooks.sessionId()` 哈希）。原 `server.py` 同名实现已随 Python 引擎删除。
 - **证据位置**：
-  - 源码断言：`tools/release_gate.py --only 4` → PASS（plugin_display / server_restore 全命中）
-  - 行为冒烟：`tests/js/plugin_display.mjs` 8 条（无映射透传、跨 chunk 分裂不丢字符、扣尾缓冲、end 兜底、start 清缓冲、**off 模式即时切换与回切**）；`tests/js/plugin_jobs.mjs` 24 条（2026-11-16 扩充：新增 meta/value 重渲染、无 PII 不动 value、shell 不走 value 三条，见 #5）；`tests/js/plugin_terms.mjs` 42 条（2026-11-18 重写：settings 读写/持久化/非法值拒绝、S1 伪造 cookie 拒绝、S4 真实落盘检查）
+  - 行为冒烟（现行可跑）：`node tests/js/plugin_display.mjs plugins/dsh-presidio-pii/lib/guard.js`；`node tests/js/plugin_jobs.mjs plugins/dsh-presidio-pii/lib/guard.js`；`node tests/js/plugin_terms.mjs plugins/dsh-presidio-pii/lib/terms.js`
   - 闭环验证：redact→map→restore(full) 逐字还原（`full_ok=true`）；mask 值形如 `13*******78`、`z***@example.com`
   - 残余说明：B 依赖 `agent/assistant-stream` 非公开契约（dsh 0.2.2-rc.1 实测可用），dsh 升级需复验；用户把还原后的明文复制进输入框属于使用约定问题，插件不可拦截
 
@@ -121,7 +136,7 @@
 - **当前状态**：文本类 PASS；office 类“不泄露但不可用”；pwsh 前台已按 P1-全纳入（PASS，2026-11-06 拍板）。
 - **证据**：
   - md/txt/csv/json：读取侧拦截生效（csv 实测 PERSON/ID/PHONE/ORG 计数 > 0）
-  - docx/xlsx/pptx 经 read：原始字节 UTF-8 解码后占位符 0、PII 明文 0 —— 因 zip DEFLATE 压缩，内容本身不可用，**不构成泄露**，但用户也读不到内容；此类文件应走 CLI 产物级 redact/restore
+  - docx/xlsx/pptx 经 read：原始字节 UTF-8 解码后占位符 0、PII 明文 0 —— 因 zip DEFLATE 压缩，内容本身不可用，**不构成泄露**，但用户也读不到内容。**注意**：原处置措施「走 CLI 产物级 redact/restore」已随 Python 引擎退役失效，现在唯一的处置是让用户先另存为文本格式。
   - rg 对 docx 内证件号默认 `exit=1`，加 `--text` 仍 `exit=1`
 - [x] **判定口径说明（2026-11-20 复审修正）**：第 5 项原先断言字面量 `svc.on("error"`，而 B1 竞态修复
   把 `svc` 改成「服务实例句柄」对象后，真正挂 error 处理的是 `proc` —— 合法重构被判成回归。
@@ -129,11 +144,12 @@
   同理，门禁断言列表里凡是「实现细节字符串」都要能经受重构，否则门禁会变成阻碍改进的枷锁。
 - [x] **shell（pwsh 前台 + 后台任务 + isError）输出**：PASS —— 插件自 2026-11-11 起改为**默认全工具扫描**（`SKIP_TOOLS = {job_kill, read_image}` 黑名单），`read`/`grep`/`pwsh`/`job_*`/MCP/PTC/web 等文本结果一律脱敏；`job_output`/`job_list` 单块超过 256,000 字节先截断再脱敏并追加截断标记；非文本输出（NUL>1% 或不可打印>30%）不脱敏并追加标记行；shell/后台任务的 `isError` 文本同样脱敏（其它工具的 `isError` 维持透传）；下游按 `value` 替换 canonical 结果时**阻断**而非静默放行；逃生开关 `PII_GUARD_SHELL=off`（对 pwsh 与后台任务生效）/ `PII_GUARD_SHELL_ALLOWLIST=<regex>`（仅 pwsh），命中写 `shell_bypass` 审计，不含明文。
   - **写入侧（2026-11-11 新增）**：`agent/created` 里用公开 scoped shadow（`agent.ctx.tools.register({...original, execute})` + `agent.ctx.effect`）包住 `write`/`edit`/`apply_patch`/`str_replace_editor`，把模型参数里的 `⟦PII:...⟧` **还原回原文**再交给原实现，避免占位符写坏用户文件；`read_image` 用 `agent.ctx.tools.restrict({deny:["read_image"]})` 在 PII 预设内隐藏；`agent/pre-step` 兜底扫描只告警、不改写消息。
-  - **fail-closed（2026-11-11 新增）**：Python 服务 spawn 失败/退出/超时/坏响应 → 返回 `{kind:"block"}` 阻断工具结果，绝不放行明文；仅 `PII_GUARD_FAIL_OPEN=1`（排障用，默认关闭）回退到旧的降级透传。
+  - **fail-closed（2026-11-11 新增）**：Node 服务 spawn 失败/退出/超时/坏响应 → 返回 `{kind:"block"}` 阻断工具结果，绝不放行明文；仅 `PII_GUARD_FAIL_OPEN=1`（排障用，默认关闭）回退到旧的降级透传。
   - **meta/value 重渲染（2026-11-16 新增）**：带 `presentationMeta` 的工具（新版 `read` 的 `meta.lines`、`grep` 的命中行）在检测到 PII 时，插件返回 `{kind:"accept", value}`（递归 `redactValueLeaves()` 把 canonical value 的原文换占位符），由 `pipeline.js createSuccessResult()` 重跑 `render` + `presentationMeta`，模型上下文 / session log `meta` / GUI 卡片一起脱敏；绝不与原 `content` 路径同时返回（pipeline.js:684 会抛 TypeError）。无 PII、无 meta、shell+job、下游改过 content 时保持原 content 路径，TRUNC_MARK / 非文本标记 / 256 KB 装饰不丢。`redact()` 恒发 `mode:"full"`，`PII_GUARD_DISPLAY=mask` 的显示侧打码由 `displayValue()` 在 Node 侧复刻。
-  - 引擎级语义回归：`tests/test_shell_redaction.py` 23 条（14 条无 PII 日常输出逐字节不变、9 条含 PII 的结构保持与还原）
+  - Node 引擎语义回归：`tests/node/guard-fs-tools.mjs` 33 条（四件套脱敏生效、原文不泄漏、错误消息不含绝对目录、超长截断、非目录报错等）。原 `tests/test_shell_redaction.py` 23 条随 Python 引擎删除。
   - 插件行为冒烟：`tests/js/plugin_jobs.mjs` 24 条（job_output/job_list 脱敏、256 KB 截断上限、无 PII 不变、job_kill 放行、非文本标记、read 仍拦、默认全工具扫描、pwsh/job isError 脱敏、read isError 透传、spawn 失败 **fail-closed 阻断**、下游 value 替换阻断、非法 allowlist 不放行、写入侧 wrapper 占位符还原、read_image 隐藏、pre-step 只告警、**meta 工具走 value 重渲染**、**无 PII 不替换 value**、**shell 不走 value 重渲染**），由门禁 #5 调用 node 执行
-  - 一键门禁 #5：插件源码断言（含 job 工具、截断常量、isError 范围）+ node 冒烟 + 引擎语义抽查
+  - 一键门禁 #5：**已失效**——原 `tools/release_gate.py` 的 #5 聚合断言随该脚本删除。
+    现行等价做法是直接跑上列三套 `tests/js` 脚本，输出 `ALL PASS` 即视为该项通过。
   - 插件已纳入仓库：`plugins/dsh-presidio-pii/lib/guard.js`（sha256 `B43F93AF…E4071`，与安装态 `<DSH_HOME>/profiles/desktop/node_modules/dsh-presidio-pii/lib/guard.js` 逐字节一致；#5 比对 sha256，drift 即 FAIL，反向验证：改动仓库副本 → FAIL，恢复 → PASS）
   - 修复一处连带缺陷：归一化曾吞掉数字间的连续空白，把 Get-Process 表格列拼成伪卡号；现改为只吞单个分隔符
   - 未覆盖（P3 剩余）：base64/UTF-16/图片内文字（已知缺口，见决策备忘 §3）；bash 同构（本机无 bash）
@@ -141,8 +157,13 @@
 
 ## 6. 依赖漏洞
 
-- [x] **判定标准**：`pip check` 无破损依赖；`pip-audit` 对安装集合报 0 条已知漏洞。
-- **当前状态**：FAIL（2026-11-16 复核，上游环境 advisory，非本轮代码引入）
+> **⚠️ RETIRED（2026-11-27）**：本项判据基于 `pip check` / `pip-audit` 对一个 Python 包集合，
+> 而 `pyproject.toml` 与全部 Python 依赖声明已随 Python 引擎删除。当前运行时是零 npm 依赖的
+> Node ESM（只用 Node 标准库），不存在可审计的第三方依赖集合。若将来引入 npm 依赖，
+> 需以 `npm audit` 重立本项。以下为历史记录。
+
+- [ ] **判定标准**：`pip check` 无破损依赖；`pip-audit` 对安装集合报 0 条已知漏洞。
+- **当前状态**：RETIRED（历史状态为 FAIL：2026-11-16 复核，上游环境 advisory，非本轮代码引入）
 - **证据**：
   - 2026-11-16 `pip-audit`：`opentelemetry-api 1.45.1` → `CVE-2026-126360`，fix versions `1.45.2`；`pip check` 无破损依赖。升级该包到 ≥1.45.2 后重跑 #6 即可恢复 PASS。该包不在本轮 PII 改动范围内（仓库依赖声明未变），故如实记 FAIL，不用「看起来能用」凑 PASS。
   - 升级前后：`pillow 12.3.0 → 13.0.0`（原 41 条 advisory）；`certifi 2026.7.22 → 2026.10.18`（原 PYSEC-2026-4320）
@@ -170,14 +191,25 @@
 
 ## 8. 单元测试套件
 
-- [x] **判定标准**：`pytest -q` 全绿，无 skip 掩盖失败。
-- **当前状态**：PASS —— `228 passed`（2026-11-16 深夜 `python -m pytest -q --no-header`；含 `tests/test_roster_person.py` 37 条名单识别/负样本/无 jieba 用例、`test_common_words_are_not_pii` 名单泛称负样本与「荣获/余人/阳光/文明/万人」FP 修复负样本（2026-11-16 晚间第二轮）、`test_person_in_natural_context` 新增「荣获宋庆龄」FN 正向；基线 175 → 212 → 213 → 222 → 228）
-- **证据位置**：`tests/`（`test_engine.py`、`test_flow.py`、`test_structures.py`、`test_variants.py`、`test_custom_rules.py`、`test_shell_redaction.py`、`test_phone_last_in_list.py`、`test_roster_person.py`）；`$env:TEMP\pii_verify_leak\verify3_result.json`
+> **⚠️ RETIRED（2026-11-27）**：`pytest` 套件（`tests/*.py`）已全部删除。当前测试面是
+> `tests/node/*.mjs`（引擎等价、扩展字段、协议、四件套、preset 运行时）与
+> `tests/js/*.mjs`（屏蔽词、统一包、显示还原、后台任务），全部用 `node` 直接运行，
+> 由 `tools/verify_install.ps1` 汇总。以下为历史记录。
+
+- [ ] **判定标准**（历史）：`pytest -q` 全绿，无 skip 掩盖失败。
+- **当前状态**：RETIRED（历史状态为 PASS —— `228 passed`，2026-11-16）
+- **现行替代**：`pwsh -NoProfile -File tools/verify_install.ps1 -Repo . -DshHome $env:DSH_HOME`
 
 ## 9. 可复现安装
 
-- [x] **判定标准**：不依赖未推送 git ref，仅用本地构建产物即可安装；安装后 `presidio-pii redact/restore` 在干净环境可运行且无损。
-- **当前状态**：PASS
+> **⚠️ RETIRED（2026-11-27）**：`pyproject.toml`、`release/*.whl` 与 `tools/finalize-planB.ps1`
+> 均已删除，不再有可构建的 Python 产物。「安装」现在指把 `plugins/dsh-presidio-pii/`
+> 装进 DSH（`tools/install.ps1`），不产生 any 构建物，因此「可复现构建」这个概念本身不再适用。
+> 现行可验证的等价判据是：仓库副本与 DSH 安装位逐字节一致（由 `verify_install.ps1` 检查）。
+> 以下为历史记录。
+
+- [ ] **判定标准**（历史）：不依赖未推送 git ref，仅用本地构建产物即可安装；安装后 `presidio-pii redact/restore` 在干净环境可运行且无损。
+- **当前状态**：RETIRED（历史状态为 PASS）
 - **证据**：
   - 产物：`dist/presidio_pii_dsh-0.1.0-py3-none-any.whl`（57,350 B）。可复现哈希：`SOURCE_DATE_EPOCH=1700000000` 下连续两次构建均得 SHA256 `75050E227825CF06C5C7146D2A484F103EFA9D2DB954957FABDF3D7E66B0361A`（zip 条目时间戳与顺序均一致；随 shell/日志/归一化修复重建）。旧哈希 `097965DC…0234`、`5A154716…7C20` 不作发布依据。
   - 构建后端已锁定：`pyproject.toml` 的 `requires = ["setuptools==84.2.1", "wheel==0.48.0"]`（锁定前后 wheel 哈希同为 `75050E…0361A`，证明本次产物未受后端浮动影响；升级后端必须重建并更新清单）。详见 [RELEASE-RUNBOOK.md](RELEASE-RUNBOOK.md) 第 2.2 节。
@@ -189,21 +221,21 @@
 
 ## 10. 源码可溯源（origin 是否含 HEAD）
 
-- [x] **判定标准**：发布包对应的提交在远端可达（`origin` 含 HEAD），**或**发布物改为已构建 wheel 并记录哈希；
+> **⚠️ RETIRED（2026-11-27）**：发布清单 `release/presidio-pii-dsh-0.1.0.json` 与 wheel 已删除，
+> 不再有「manifest 绑定 commit + 源码树摘要」这一层。溯源现在完全由 git 提交本身承担——
+> 没有独立发布物，就没有需要穿透到产物层做的溯源。以下为历史记录。
+
+- [ ] **判定标准**（历史）：发布包对应的提交在远端可达（`origin` 含 HEAD），**或**发布物改为已构建 wheel 并记录哈希；
   「清单绑定的提交」必须等于 HEAD **或是 HEAD 的祖先**，且源码树摘要与当前源码一致。
-- **为什么允许祖先**：清单本身是被 git 跟踪的文件，要求 `commit == HEAD` 会让「提交清单」这个动作
-  自己把判定打回 False，形成「提交→失配→改清单→再失配」的死循环。绑定强度由
-  `source.source_tree_sha256`（覆盖 wheel 实际打包的 `presidio_pii/**` + `pyproject.toml`）承担，
-  提交只证明谱系；源码一改摘要即失配，仍能挡住「清单绑定旧代码」。
-- **当前状态**：PASS（2026-11-20，`artifact_only` 路径）。分支 `refactor/node-pii-engine`
-  领先 `origin/master` 8 个提交，尚未合并；清单已重绑到当前源码。
+- **当前状态**：RETIRED（历史状态为 PASS，`artifact_only` 路径）
 - **证据**：`release/presidio-pii-dsh-0.1.0.json`
   - `artifact.sha256` = `791CF2810DDC58E5DC43B84FAA83F1A69D757918D7EA11BA4BBFEFD72B99EF71`，bytes=68,184，与 `release/` 内 wheel 逐字节一致
   - `source.source_tree_sha256` = `1429357d…`，由 `presidio_pii/**` + `pyproject.toml` 的路径/内容哈希排序后再哈希得到
   - `source.commit` = `a0b195e`（HEAD `6b9e154` 的祖先，清单提交紧随其后）
 - **验证**：`python tools/release_gate.py --only 10` → PASS；把清单里的 sha256 改成假值后同一检查立即 FAIL（`sha_ok=False`），恢复后重新 PASS
-- **残余说明**：因分支未合并，当前走的是产物级溯源（B 路径）；合并进 `master` 并推送后
-  会自动回到 A 路径（HEAD 在远端可达），届时需重跑门禁确认。
+- **残余说明**：分支合并进 `master` 并推送后会自动回到 A 路径（HEAD 在远端可达）。
+  **2026-11-27 更新**：清单文件与 wheel 已随 Python 引擎退役删除，本节整项转为 RETIRED；
+  上述残余说明仅对历史状态有效。
 
 ## 11. 仓库不落真实 PII / 映射库
 
@@ -213,10 +245,14 @@
 
 ## 12. 外部语料（网络下载）回归
 
-- [x] **判定标准**：测试文件只能来自网络公开样例；注入合成 PII 后 redact→restore 逐字无损、占位符清零、明文中无注入值。
+> **⚠️ RETIRED（2026-11-27）**：`tools/external_corpus_check.py` 已删除，且该回归依赖
+> Office 三格式（docx/xlsx/pptx）解析能力——该能力已随 `presidio_pii/documents.py` 移除。
+> 当前 Node 引擎只处理纯文本，可用的等价回归是 `tests/node/engine-equivalence.mjs`
+> （57 组 golden，含各类文本变体）。以下为历史记录。
+
+- [ ] **判定标准**（历史）：测试文件只能来自网络公开样例；注入合成 PII 后 redact→restore 逐字无损、占位符清零、明文中无注入值。
   不允许用本地语料或自造文件替代。
-- **当前状态**：PASS（2026-11-07）
-- **证据**：`tools/external_corpus_check.py`（下载缓存只放系统临时目录，不入库；报告不打印正文）
+- **当前状态**：RETIRED（历史状态为 PASS，2026-11-07）
 
 | 样例 | 来源 | 大小 | 单元 | 替换 | 逐字还原 | 残留 | 泄漏 |
 |---|---|---|---|---|---|---|---|
@@ -234,5 +270,33 @@
 
 1. ~~勾第 2 项~~：✅ 已完成（2026-11-10）——DSH 完全退出 → 重启 → 选 `presidio-pii` → 9 步实测全 PASS，证据见 `.pii_presidio_store/e2e_9steps_2026-11-10.md`
 2. 决策第 4 项（restore 接线 A/B/C），决策后补实现与用例；第 5 项已按 P1-全 + P2 实现
-3. 第 10 项已按 B（产物级溯源）通过：清单在 `release/presidio-pii-dsh-0.1.0.json`；重建 wheel 或改源码后必须更新清单，否则 #10 转 FAIL。若后续决定推送，门禁会自动优先按“远端可达”判定
+3. ~~第 10 项~~：已 RETIRED（清单与 wheel 删除，溯源由 git 提交承担）
 4. 每项勾选时把证据落盘路径写进本文件，避免"口头通过"
+
+## 现行可执行检查清单（Python 退役后）
+
+没有聚合门禁脚本了，按顺序跑下面这些，全绿才可宣称链路就绪：
+
+```powershell
+# 1. Node 引擎 + 协议 + 四件套 + preset 运行时
+node tests/node/engine-equivalence.mjs      # 期望 EQUIVALENCE: 57/57 passed, ALL_GOLDEN_MATCH
+node tests/node/extended-fields.mjs         # 期望 NODE_EXTENDED_FIELDS_PASS 12
+node tests/node/protocol-smoke.mjs          # 期望 PROTOCOL_SMOKE: 3/3 passed
+node tests/node/guard-fs-tools.mjs          # 期望 GUARD_FS_TOOLS 33 passed, 0 failed
+node tests/node/preset-runtime-types.mjs    # 期望 PRESET_RUNTIME_TYPES_PASS 8 项
+
+# 2. 插件层
+node tests/js/plugin_terms.mjs   plugins/dsh-presidio-pii/lib/terms.js    # 期望 75 passed, 0 failed
+node tests/js/plugin_unified.mjs                                          # 期望 40 passed, 0 failed
+node tests/js/plugin_display.mjs plugins/dsh-presidio-pii/lib/guard.js    # 期望 ALL PASS
+node tests/js/plugin_jobs.mjs    plugins/dsh-presidio-pii/lib/guard.js    # 期望 [result] ALL PASS
+
+# 3. 门禁与安装自检
+node tools/check_phase1_gates.mjs                                         # 期望 GATE_PHASE1_DONE
+node tools/verify_preset_plugins.mjs
+pwsh -NoProfile -File tools/verify_install.ps1 -Repo . -DshHome $env:DSH_HOME
+pwsh -NoProfile -File tools/check_paths.ps1 -Repo .                       # 期望 PASS
+```
+
+仍是 `RETIRED` 的 6 项（#6/#8/#9/#10/#12 及 #3 的 office 部分）在重写判据前
+**不应被当作发布阻断项**，也不应被当作已通过项——它们现在既无判据也无证据。

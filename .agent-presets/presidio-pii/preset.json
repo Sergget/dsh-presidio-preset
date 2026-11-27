@@ -1,23 +1,12 @@
 {
   "name": "presidio-pii",
-  "version": "0.1.0",
-  "description": "Local reversible PII redaction for DeepSeek Harness: unified bundle dsh-presidio-pii handles runtime redaction, safe FS tools, and settings UI. entity_types and config below remain live.",
-  "_deprecated_hooks_notice": "DSH 0.2.x does not mount Python hooks. See plugins/dsh-presidio-pii/ for the active unified bundle. entity_types/config below remain live.",
-  "entrypoint": "hook.py",
-  "hooks": {
-    "on_before_llm": {
-      "handler": "hook:before_llm",
-      "description": "Redact PII in the outgoing prompt; stores mappings under a per-conversation session_id."
-    },
-    "on_after_llm": {
-      "handler": "hook:after_llm",
-      "description": "Restore ⟦PII:TYPE:SEQ⟧ placeholders in the LLM response back to original PII."
-    }
-  },
+  "version": "0.2.0",
+  "description": "Local reversible PII redaction for DeepSeek Harness. The active implementation is the unified bundle plugins/dsh-presidio-pii/ (node_pii engine + guard + settings UI); entity_types and config below are read by node_pii/hooks.mjs and are still live.",
+  "_hooks_notice": "Python hook contract (entrypoint/hooks) was removed together with presidio_pii/ in the Node engine migration. DSH 0.2.x does not mount Python hooks; the Cordis bundle under plugins/dsh-presidio-pii/ provides the same behavior.",
   "config": {
     "db_path": ".pii_presidio_store/sessions.db",
     "session_scope": "conversation",
-    "supported_extensions": [".txt", ".md", ".docx", ".xlsx", ".pptx"],
+    "supported_extensions": [".txt", ".md", ".csv", ".json", ".xml", ".html", ".eml", ".rtf"],
     "whitelist_path": null,
     "custom_rules_path": ".pii_presidio_store/user_terms_rules.json",
     "rules_reload_interval": 1.0

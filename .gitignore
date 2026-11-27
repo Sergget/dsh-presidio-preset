@@ -1,34 +1,41 @@
+# ── Python 时代遗留（规则保留：兜住本地历史产物，不再有新产生） ──────────────
 __pycache__/
 *.pyc
 *.egg-info/
 .pytest_cache/
-.pii_presidio_store/
+build/
+dist/
+eval_result.json
 # 脱敏/还原产物含 PII 或会话凭据, 不入库
 *.redacted.*
 *.restored.*
 *.session.json
 *.session.csv
 *.mapping.csv
-# dsh_sim 调试日志 (含 PII 明文, 仅限本地; 默认在 .pii_presidio_store/ 下, 这里兜底 --log-out 自定义路径)
-sim_*.jsonl
 *-redacted/
 *-restored/
-# 合成测试语料 (由 tools/gen_test_corpus.py 生成, 含基础文档内容)
+
+# ── 运行时数据（含明文 PII 映射，绝不入库） ──────────────────────────────────
+.pii_presidio_store/
+# DSH 数据目录的本地副本（bundle config.dataDir / PII_GUARD_REPO 指向仓库时会产生）
+data/presidio-pii/
+# 用户自定义屏蔽词 (由设置页写入, 属本机用户数据; 内容可能含真实姓名/项目名)
+.pii_presidio_store/user_terms_rules.json
+# 调试日志 (含 PII 明文, 仅限本地)
+sim_*.jsonl
+
+# ── 合成测试语料（含基础文档内容） ──────────────────────────────────────────
 testdata/
 testdata_v2/*
 # 例外: 负样本(无 PII 误伤测试)不含个人信息, 需入库
 !testdata_v2/negative/
-# 人工标注真值集 (含待标注原文, 由 tools/build_truthset.py 生成)
 truthset/
-build/
-dist/
-eval_result.json
-# 评审/取证期临时产物 (脚本、dump 输出、解包源码), 不入库
+
+# ── 本地临时/备份制品（不入库） ─────────────────────────────────────────────
+# 评审/取证期临时产物 (脚本、dump 输出、解包源码)
 .review_tmp/
-# 用户自定义屏蔽词 (由 dsh-pii-guard-terms 设置页写入, 属本机用户数据; 内容可能含真实姓名/项目名)
-.pii_presidio_store/user_terms_rules.json
-# 修复前的备份制品 (含脱敏副本/映射表/验证日志), 仅限本地回溯, 不入库
+# 修复前的备份制品 (含脱敏副本/映射表/验证日志), 仅限本地回溯
 .bak-pii-*/
-# install.ps1 生成的 bundle patch 安装产物 (含本机绝对路径占位符替换值), 不入库;
+# install.ps1 生成的 bundle patch 安装产物 (含本机绝对路径占位符替换值);
 # 配置源仍是同目录不含绝对路径的 cordis.patch.yml 模板
 cordis.patch.yml.installed

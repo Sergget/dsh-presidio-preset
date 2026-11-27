@@ -5,7 +5,7 @@
   "config": {
     "db_path": "sessions.db",
     "session_scope": "conversation",
-    "supported_extensions": [".txt", ".md", ".docx", ".xlsx", ".pptx"],
+    "supported_extensions": [".txt", ".md", ".csv", ".json", ".xml", ".html", ".eml", ".rtf"],
     "whitelist_path": null,
     "custom_rules_path": "user_terms_rules.json",
     "rules_reload_interval": 1.0

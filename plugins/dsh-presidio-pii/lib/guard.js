@@ -490,7 +490,7 @@ export async function apply(ctx, options = {}) {
         if (SHELL_GUARDED.has(exec.name)) {
           const cmd = String(exec?.args?.command ?? "");
           if (/\.(docx|xlsx|pptx|doc|xls|ppt)\b/i.test(cmd)) {
-            content.push({ type: "text", text: "\n[pii-guard] 警告：shell 命令直接引用了 office 二进制文档。这是乱码与脱敏绕过的主要来源——请改用 `read` 工具读取（自带脱敏），或先用 `python -X utf8` + python-docx/openpyxl 转出 Markdown/文本后再读。详见 docs/WORKFLOW-GUIDE.md。" });
+            content.push({ type: "text", text: "\n[pii-guard] 警告：shell 命令直接引用了 office 二进制文档。这是乱码与脱敏绕过的主要来源——请先让用户另存为 .txt/.md/.csv 等文本格式，再用 `read_redacted` 读取。详见 presidio-pii skill 的「Office 二进制文档」一节。" });
           }
         }
         const pairs = [];

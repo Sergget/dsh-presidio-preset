@@ -367,16 +367,16 @@ async function runTool(tool, text, opts = {}) {
 }
 
 
-// 20. office 命令级告警：pwsh 命令引用 docx 时追加 WORKFLOW-GUIDE 提示
+// 20. office 命令级告警：pwsh 命令引用 docx 时追加「另存为文本」提示
 {
   const res = await runTool("pwsh", "plain output", { args: { command: "python parse.py report.docx" } });
   const out = res.content.map(b => b.text || "").join("\n");
   check("office 命令告警注入",
-        out.includes("office") && out.includes("WORKFLOW-GUIDE"), out);
+        out.includes("office") && out.includes("read_redacted"), out);
   const res2 = await runTool("pwsh", "plain output 2", { args: { command: "Get-Date" } });
   const out2 = res2.content.map(b => b.text || "").join("\n");
   check("非 office 命令不告警",
-        !out2.includes("WORKFLOW-GUIDE"), out2);
+        !out2.includes("office 二进制文档"), out2);
 }
 
 // 21. shell 路径豁免要逐个实体判定：目录片段里的机构名放行，正文里的机构名仍脱敏。
