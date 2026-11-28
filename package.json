@@ -1,0 +1,23 @@
+{
+  "name": "dsh-presidio-preset",
+  "version": "0.2.0",
+  "private": true,
+  "description": "PII redaction/restoration for DeepSeek Harness. Monorepo: core engine, CLI, GUI, DSH plugin.",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test:engine": "node tests/node/engine-equivalence.mjs",
+    "test:doc": "node tests/doc/roundtrip.mjs && node tests/doc/ooxml.mjs && node tests/doc/fidelity.mjs",
+    "test:plugin": "node tests/js/plugin_unified.mjs",
+    "check:sync": "node tools/check-engine-sync.mjs",
+    "test": "npm run test:engine && npm run test:doc && npm run test:plugin && npm run check:sync"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

@@ -1,7 +1,7 @@
 {
   "name": "@dsh-pii/core",
   "version": "0.1.0",
-  "description": "PII redaction/restoration engine core: recognizers, engine pipeline, session registry, custom rules. Zero npm dependencies.",
+  "description": "PII redaction/restoration engine core: recognizers, engine pipeline, session registry, custom rules. Engine itself is dependency-free; the optional document layer uses fflate for OOXML.",
   "type": "module",
   "private": true,
   "main": "./src/index.mjs",
@@ -26,5 +26,8 @@
   ],
   "engines": {
     "node": ">=22.5"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3"
   }
 }
