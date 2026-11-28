@@ -273,30 +273,58 @@
 3. ~~第 10 项~~：已 RETIRED（清单与 wheel 删除，溯源由 git 提交承担）
 4. 每项勾选时把证据落盘路径写进本文件，避免"口头通过"
 
-## 现行可执行检查清单（Python 退役后）
+## 现行可执行检查清单
 
-没有聚合门禁脚本了，按顺序跑下面这些，全绿才可宣称链路就绪：
+一条命令跑全部 18 套：
 
 ```powershell
-# 1. Node 引擎 + 协议 + 四件套 + preset 运行时
-node tests/node/engine-equivalence.mjs      # 期望 EQUIVALENCE: 57/57 passed, ALL_GOLDEN_MATCH
-node tests/node/extended-fields.mjs         # 期望 NODE_EXTENDED_FIELDS_PASS 12
-node tests/node/protocol-smoke.mjs          # 期望 PROTOCOL_SMOKE: 3/3 passed
-node tests/node/guard-fs-tools.mjs          # 期望 GUARD_FS_TOOLS 33 passed, 0 failed
-node tests/node/preset-runtime-types.mjs    # 期望 PRESET_RUNTIME_TYPES_PASS 8 项
+npm test
+```
 
-# 2. 插件层
-node tests/js/plugin_terms.mjs   plugins/dsh-presidio-pii/lib/terms.js    # 期望 75 passed, 0 failed
-node tests/js/plugin_unified.mjs                                          # 期望 40 passed, 0 failed
-node tests/js/plugin_display.mjs plugins/dsh-presidio-pii/lib/guard.js    # 期望 ALL PASS
-node tests/js/plugin_jobs.mjs    plugins/dsh-presidio-pii/lib/guard.js    # 期望 [result] ALL PASS
+分项（期望输出见注释）：
 
-# 3. 门禁与安装自检
-node tools/check_phase1_gates.mjs                                         # 期望 GATE_PHASE1_DONE
+```powershell
+# 1. 引擎与归一化
+node tests/node/engine-equivalence.mjs      # EQUIVALENCE: 57/57, ALL_GOLDEN_MATCH
+node tests/normalize-sep.mjs                # NORMALIZE_SEP 18 passed
+
+# 2. 文档层（CLI/GUI 的能力来源）
+node tests/doc/roundtrip.mjs                # DOC_ROUNDTRIP 75 passed
+node tests/doc/ooxml.mjs                    # DOC_OOXML 33 passed
+node tests/doc/fidelity.mjs                 # DOC_FIDELITY 15 passed
+node tests/doc/readonly.mjs                 # DOC_READONLY 12 passed
+
+# 3. 前端
+node tests/cli/integration.mjs              # CLI_INTEGRATION 34 passed
+node tests/gui/worker.mjs                   # GUI_WORKER 25 passed
+
+# 4. 插件层与引擎内其余测试
+node tests/node/extended-fields.mjs         # NODE_EXTENDED_FIELDS_PASS 12
+node tests/node/protocol-smoke.mjs          # PROTOCOL_SMOKE: 3/3
+node tests/node/guard-fs-tools.mjs          # GUARD_FS_TOOLS 33 passed
+node tests/node/preset-runtime-types.mjs    # PRESET_RUNTIME_TYPES_PASS 8 项
+node tests/js/plugin_terms.mjs   plugins/dsh-presidio-pii/lib/terms.js    # 75 passed
+node tests/js/plugin_unified.mjs                                          # 40 passed
+node tests/js/plugin_display.mjs plugins/dsh-presidio-pii/lib/guard.js    # ALL PASS
+node tests/js/plugin_jobs.mjs    plugins/dsh-presidio-pii/lib/guard.js    # ALL PASS
+
+# 5. 门禁、一致性、安装自检
+node tools/check-engine-sync.mjs                                          # ENGINE_SYNC_PASS
+node tools/check_phase1_gates.mjs                                         # GATE_PHASE1_DONE
 node tools/verify_preset_plugins.mjs
 pwsh -NoProfile -File tools/verify_install.ps1 -Repo . -DshHome $env:DSH_HOME
-pwsh -NoProfile -File tools/check_paths.ps1 -Repo .                       # 期望 PASS
+pwsh -NoProfile -File tools/check_paths.ps1 -Repo .                       # PASS
 ```
 
 仍是 `RETIRED` 的 6 项（#6/#8/#9/#10/#12 及 #3 的 office 部分）在重写判据前
 **不应被当作发布阻断项**，也不应被当作已通过项——它们现在既无判据也无证据。
+
+### 已知未覆盖（发布前应补）
+
+| 缺口 | 原因 | 补法 |
+|---|---|---|
+| GUI 窗口与打包 | Electron 二进制下载失败（网络受限） | 用 `npx electron packages/gui` 手测 + electron-builder 打包 |
+| 真实 Word/WPS 产出的 docx | 现有用例是手工构造的最小 OOXML | 用 `testdata_v2/` 的真实文档跑一遍 |
+| 路径鲁棒性 | 中文/空格/深层目录仅手工验证 | 补 `tests/doc/paths.mjs` |
+| 大文件（10MB+） | 未测 | 用 testdata_v2 的大样本地 |
+| 内存占用与超长行 | 未测 | 加压力用例 |

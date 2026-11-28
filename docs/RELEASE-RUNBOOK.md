@@ -23,24 +23,43 @@
 
 ## 1. 发布前检查
 
-按顺序跑，全绿才继续：
+一条命令跑全部（18 套）：
 
 ```powershell
-# 1.1 Node 引擎与协议
-node tests/node/engine-equivalence.mjs      # EQUIVALENCE: 57/57 passed, ALL_GOLDEN_MATCH
+npm test
+```
+
+它会依次跑引擎等价、归一化边界、文档层四套、CLI、GUI worker、插件层与副本一致性。
+全部输出 `ALL_*_PASS` 才算绿。单独跑某一套：
+
+```powershell
+# 1.1 引擎与归一化
+node tests/node/engine-equivalence.mjs      # EQUIVALENCE: 57/57, ALL_GOLDEN_MATCH
+node tests/normalize-sep.mjs                # 18 项：实体插值要吞、两实体相邻不吞
+
+# 1.2 文档层
+node tests/doc/roundtrip.mjs                # 75 项：8 种纯文本格式往返
+node tests/doc/ooxml.mjs                    # 33 项：docx/xlsx/pptx + run 拆分
+node tests/doc/fidelity.mjs                 # 15 项：样式/结构/段落数不变
+node tests/doc/readonly.mjs                 # 12 项：pdf/doc/xls 识别 + 拒绝回写
+
+# 1.3 CLI 与 GUI
+node tests/cli/integration.mjs              # 34 项：往返、批量、退出码
+node tests/gui/worker.mjs                   # 25 项：GUI 业务逻辑
+
+# 1.4 插件层与引擎内其余测试
 node tests/node/extended-fields.mjs         # NODE_EXTENDED_FIELDS_PASS 12
-node tests/node/protocol-smoke.mjs          # PROTOCOL_SMOKE: 3/3 passed
-node tests/node/guard-fs-tools.mjs          # GUARD_FS_TOOLS 33 passed, 0 failed
-node tests/node/preset-runtime-types.mjs    # PRESET_RUNTIME_TYPES_PASS 8 项
-
-# 1.2 插件层
-node tests/js/plugin_terms.mjs   plugins/dsh-presidio-pii/lib/terms.js   # 75 passed, 0 failed
-node tests/js/plugin_unified.mjs                                         # 40 passed, 0 failed
+node tests/node/protocol-smoke.mjs          # PROTOCOL_SMOKE: 3/3
+node tests/node/guard-fs-tools.mjs          # GUARD_FS_TOOLS 33
+node tests/node/preset-runtime-types.mjs    # 8 项
+node tests/js/plugin_terms.mjs   plugins/dsh-presidio-pii/lib/terms.js   # 75
+node tests/js/plugin_unified.mjs                                         # 40
 node tests/js/plugin_display.mjs plugins/dsh-presidio-pii/lib/guard.js   # ALL PASS
-node tests/js/plugin_jobs.mjs    plugins/dsh-presidio-pii/lib/guard.js   # [result] ALL PASS
+node tests/js/plugin_jobs.mjs    plugins/dsh-presidio-pii/lib/guard.js   # ALL PASS
 
-# 1.3 门禁与一致性
-node tools/check_phase1_gates.mjs                                        # GATE_PHASE1_DONE
+# 1.5 门禁与一致性
+node tools/check-engine-sync.mjs            # ENGINE_SYNC_PASS（core 与插件副本不漂移）
+node tools/check_phase1_gates.mjs           # GATE_PHASE1_DONE
 node tools/verify_preset_plugins.mjs
 pwsh -NoProfile -File tools/check_paths.ps1 -Repo .                      # PASS
 pwsh -NoProfile -File tools/verify_install.ps1 -Repo . -DshHome $env:DSH_HOME
@@ -52,6 +71,9 @@ pwsh -NoProfile -File tools/verify_install.ps1 -Repo . -DshHome $env:DSH_HOME
 git status --porcelain     # 有无未提交改动，记录进发布说明
 git rev-parse HEAD
 ```
+
+> **GUI 窗口未验证**：Electron 二进制在本机下载失败。发布前若条件允许，
+> 必须补做 `npx electron packages/gui` 起窗口 + 拖一个 xlsx 走完整流程。
 
 > **不再有聚合门禁脚本**。上列命令的退出码与末行输出就是判据；任何一项非全绿即阻断发布，
 > 不允许「看起来能用」放行。门禁清单里标 `RETIRED` 的项（#6/#8/#9/#10/#12）既无判据也无证据，
@@ -96,16 +118,28 @@ diff assets   plugins/dsh-presidio-pii/assets   -Recurse
 
 ## 3. 覆盖能力边界（发布说明中必须写明）
 
-Node 引擎是**纯文本**引擎，与 Python 时代的差异要在发布说明里如实交代：
+能力按**使用端**区分——DSH 插件是纯文本拦截，CLI/GUI 才有文档层。这个差别必须讲清楚，
+否则用户会以为装了插件就能处理 Office 文件。
 
-| 能力 | 状态 |
-|---|---|
-| 纯文本（`.txt`/`.md`/`.csv`/`.json`/`.xml`/`.html`/`.eml`/`.rtf`） | ✅ 支持 |
-| Office 二进制（`.docx`/`.xlsx`/`.pptx`） | ❌ 无解析能力，需用户先另存为文本 |
-| `.pdf` / `.doc` / `.xls` | ❌ 无解析能力 |
-| jieba 分词（nr/ns 词性过滤） | ❌ 永久放弃（Node 侧不引入 nodejieba） |
-| Python 代码规则（`.py` 的 `analyze()`） | ❌ 跳过并告警，仅支持 JSON 正则规则 |
-| 图片内文字、base64/UTF-16 编码载荷 | ❌ 已知缺口 |
+| 能力 | DSH 插件 | CLI / GUI | 说明 |
+|---|---|---|---|
+| 纯文本（txt/md/csv/json/xml/html/eml） | ✅ | ✅ | 插件拦截工具结果；CLI/GUI 处理文件 |
+| `.docx` / `.xlsx` / `.pptx` | ❌ | ✅ | CLI/GUI 用 fflate 原位替换 XML，**格式与样式保留** |
+| `.rtf` | ❌ | ⚠️ | 脱敏后输出为纯文本（原地改需重编码代码页，风险高于收益） |
+| `.pdf` / `.doc` / `.xls` | ❌ | ⚠️ 只读 | 仅识别并报告，不回写原格式 |
+| jieba 分词（nr/ns 词性过滤） | ❌ | ❌ | 永久放弃（Node 侧不引入 nodejieba） |
+| Python 代码规则（`.py` 的 `analyze()`） | ❌ | ❌ | 跳过并告警，仅支持 JSON 正则规则 |
+| 图片内文字、base64/UTF-16 编码载荷 | ❌ | ❌ | 已知缺口 |
+
+> **`.xls` 为何只读**：能可靠写 BIFF8 的 SheetJS 新版只在官方 CDN 分发，实测该通道
+> 约 4KB/s（2.4MB 需 10 分钟，多次下载被截断）；npm 上的 0.18.5 有两个未修复 high 漏洞。
+> 按产品计划 D3 的降级条款归入只读。网络或内网镜像可用后可恢复回写能力。
+
+### 发布说明必写的三句话
+
+1. **装 DSH 插件 ≠ 能处理 Office 文件**，Office 需走 CLI 或 GUI。
+2. **映射文件是还原钥匙**，含明文原文，只能与脱敏产物分开保管。
+3. **只读格式只出检测报告**，不能指望它生成脱敏后的 pdf/doc/xls。
 
 ## 4. MANUAL：DSH 进程内 E2E（需人工）
 

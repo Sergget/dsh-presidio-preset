@@ -124,8 +124,11 @@ Node 引擎**只支持 JSON 正则规则**。`node_pii/custom_rules.mjs` 遇到 
 | 盲区 | 说明 | 参考 |
 |---|---|---|
 | base64 / UTF-16 / 图片内文字 | 编码后的 PII 不识别；图片文字不 OCR | [DECISION-shell-redaction.md](DECISION-shell-redaction.md) §3 |
-| **Office 二进制不可处理（DSH 插件侧）** | DSH 插件只做纯文本拦截，`.docx`/`.xlsx`/`.pptx`/`.pdf`/`.doc`/`.xls` 在当前插件路径下无解析能力；shell 里直接读这类文件会得到乱码，等于绕过脱敏。**处置**：走 CLI/GUI 的文档层（见 [PLAN-productization.md](PLAN-productization.md) §3），插件侧保持告警提示 | 插件 `guard.js` 的 office 告警分支 |
-| **文档回写的固有风险**（规划中） | 计划中的文档层会把 PII 写进 Office 文件的中间产物；若映射文件泄露则等同原文泄露 | 见 [PLAN-productization.md](PLAN-productization.md) §4.2：CLI 默认不落盘映射 |
+| **Office 二进制在 DSH 插件侧不可处理** | 插件只做纯文本拦截，shell 里直接读 `.docx`/`.xlsx`/`.pptx` 会得到乱码，等于绕过脱敏。**处置**：这类文件必须走 CLI/GUI（它们有文档层），插件侧只发告警提示 | 插件 `guard.js` 的 office 告警分支 |
+| **映射文件是明文钥匙** | CLI/GUI 的 `redact` 在产物旁生成 `<产物>.mapping.csv`，内含**明文原文**，等同还原钥匙。误把目录整体外发就会连钥匙一起泄露，脱敏完全失效 | `packages/core/src/io.mjs`；CLI 输出时显式警告 |
+| **只读格式的提取不完整** | `.pdf` 只取文本层（扫描件为 0）；`.doc` 读不到页眉页脚/批注；`.xls` 是低置信度字符串扫描，可能漏检。**都不能当作完整覆盖** | `packages/core/src/documents/readonly.mjs` 的 `READ_ONLY_NOTES` |
+| **RTF 回写会转纯文本** | 原地改 RTF 需按代码页重编码中文，风险高于收益，因此脱敏输出是纯文本而非原格式 | `packages/core/src/documents/text.mjs` 的 `writeRtf` |
+| **文档回写的中间产物** | 文档层逐单元替换后写盘，中间产物与源文件同目录；还原依赖 mapping.csv | 已并入上一条「映射文件是明文钥匙」 |
 | shell 参数不做写入侧还原 | 写侧还原只覆盖 `write`/`edit`/`apply_patch`/`str_replace_editor` 的参数；把占位符传进 shell 命令不会被还原 | 插件 `WRITE_TOOLS` 常量 |
 | bash 同构 | 本机无 bash，未验证 | 门禁 #5 |
 | 自定义规则类型不受白名单约束 | `USER_TERM` 等自定义类型始终启用，勾选列表管不到 | `node_pii/engine.mjs` 的实体类型过滤 |

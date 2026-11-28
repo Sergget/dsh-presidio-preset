@@ -96,18 +96,19 @@ zip 条目: [Content_Types].xml,word/document.xml
 
 三端能力矩阵：
 
-| 能力 | CLI | GUI | DSH 插件 |
-|---|---|---|---|
-| 纯文本 redact/restore | ✅ | ✅ | ✅ |
-| .docx 读写 | ✅ | ✅ | ❌（保持纯文本拦截） |
-| .xlsx 读写 | ✅ | ✅ | ❌ |
-| .xls 读写 | ✅ | ✅ | ❌ |
-| .pptx 读写 | ✅ | ✅ | ❌ |
-| .pdf 只读检测 | ✅ | ✅ | ❌ |
-| .doc 只读检测（D1） | ✅ | ✅ | ❌ |
-| Windows | ✅ | ✅ | ✅ |
-| Linux | ⏸ 本期不做（代码保持可移植） | ❌ | ⏸ |
-| 映射落盘 | CSV + SQLite 可选 | 内部 SQLite | SQLite |
+| 能力 | CLI | GUI | DSH 插件 | 实现状态 |
+|---|---|---|---|---|
+| 纯文本 redact/restore | ✅ | ✅ | ✅ | 已实现，往返逐字相等 |
+| .docx 读写 | ✅ | ✅ | ❌（保持纯文本拦截） | 已实现，fflate 原位替换，样式保留 |
+| .xlsx 读写 | ✅ | ✅ | ❌ | 已实现（sharedStrings） |
+| .pptx 读写 | ✅ | ✅ | ❌ | 已实现 |
+| .xls **只读检测** | ✅ | ✅ | ❌ | D3 降级：CDN 不可达，归入只读 |
+| .pdf 只读检测 | ✅ | ✅ | ❌ | 已实现（pdfjs 文本层） |
+| .doc 只读检测（D1） | ✅ | ✅ | ❌ | 已实现（word-extractor） |
+| .rtf | ✅ | ✅ | ❌ | 已实现，但**回写转为纯文本**（见 §3.2） |
+| Windows | ✅ | ✅ | ✅ | CLI 已测；GUI 窗口未验证 |
+| Linux | ⏸ 本期不做（代码保持可移植） | ❌ | ⏸ | 未验证 |
+| 映射落盘 | CSV（与产物同目录） | CSV（与 CLI 同格式） | SQLite | CLI/GUI 已统一到 `core/io.mjs` |
 
 > DSH 插件不做 Office 解析是**有意的**：它的职责是拦截工具结果，实时性优先；
 > 大文件解析应交给用户显式走 CLI/GUI，避免把插件变成同步阻塞点。
@@ -347,35 +348,52 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 
 ## 7. 里程碑
 
-| 阶段 | 内容 | 验收 | 预估 |
+| 阶段 | 内容 | 验收 | 状态 |
 |---|---|---|---|
-| **M0** 抽包 ✅ 已完成（2026-11-27） | `packages/core` 建立，词表与规则库迁入，`node_pii/` 改薄壳 | 8 套测试全绿，golden 57/57 不变 | 1 天 |
-| **M1** 文档层-核心 | TextUnit 契约 + 纯文本族 + docx/xlsx/pptx（fflate 原位替换） | 四格式 redact→restore 往返无损，含中文/空格/深层路径 | 4 天 |
-| **M2** 文档层-旧格式 | xls（SheetJS CDN）+ pdf 只读 + .doc 只读（D1） | xls 往返；pdf/doc 输出命中报告 | 2 天 |
-| **M3** CLI | 命令面 + Windows 分发 + CSV 导出 | Windows 上 10 文件批量、往返无损；`npm i -g` 与 SEA 两种安装均可跑 | 2 天 |
-| **M4** GUI | Electron 脱敏页/还原页 | 拖入 xlsx → 点一下 → 生成 -redacted；打包后干净 Windows 可跑 | 5 天 |
-| **M5** 收口 | 文档、发布说明、SECURITY-NOTES 更新 | 门禁全绿 | 1 天 |
+| **M0** 抽包 | `packages/core` 建立，词表与规则库迁入，`node_pii/` 改薄壳 | 8 套测试全绿，golden 57/57 不变 | ✅ 完成 |
+| **M1** 文档层-核心 | TextUnit 契约 + 纯文本族 + docx/xlsx/pptx（fflate 原位替换） | 纯文本族与 OOXML 往返无损 | ✅ 完成 |
+| **M2** 文档层-旧格式 | pdf / doc / xls 只读（xls 因 CDN 不可达按 D3 降级） | 只读格式能识别并报告，回写被拒绝 | ✅ 完成 |
+| **M3** CLI | `pii redact/restore/scan` + 映射 CSV | 单文件与批量往返无损、退出码语义 | ✅ 完成 |
+| **M4** GUI | Electron 脱敏/还原双页 | worker 逻辑 25 项测试全绿 | ⚠️ 代码完成，窗口与打包**未验证**（Electron 二进制下载失败） |
+| **M5** 收口 | 文档、README、发布说明 | 门禁全绿 | ✅ 完成 |
 
-合计约 **15 个工作日**（M0 已用 1 天，剩余 14 天）。
+### 实施中发现的真实缺陷（已修）
+
+| # | 缺陷 | 影响 | 处置 |
+|---|---|---|---|
+| 1 | 归一化吞掉「证件号␣手机号」间的空格，拼成 29 位串 | **两个实体双双漏检**，且对银行卡/信用代码同样失效 | 吞之前判断两侧是否各自构成完整实体长度；新增 18 项测试锁住 |
+| 2 | GUI 传了 `outDir` 但 worker 未透传 | 用户选的输出目录被静默忽略 | 修正调用，测试断言落到指定目录 |
+| 3 | CLI 与 worker 的 `-redacted` 剥离规则不一致 | restore 产物落进 `x-redacted/x-restored/` 套层 | 下沉到 core `io.mjs` 统一 |
+| 4 | docx 回填丢段落/run 属性 | 回写会损坏样式 | 改为只替换 `w:t` 文本节点，保留全部属性；15 项保真测试验证 |
+
+合计约 **15 个工作日**（实际完成 M0–M5，M4 的窗口验证待网络可用后补）。
 
 **依赖顺序**：M0 → M1/M2 可并行 → M3/M4 可并行。
-
-> M3 从 3 天降到 2 天，因为 D0 取消了 Linux 的验证与分发工作。
 
 ---
 
 ## 8. 测试策略
 
-| 层级 | 用例 | 落点 |
-|---|---|---|
-| 引擎等价 | 现有 57 组 golden 不变 | `tests/node/engine-equivalence.mjs` |
-| 文档往返 | 每格式 redact→restore 逐字相等，残留占位符 0 | `tests/doc/roundtrip.mjs` |
-| 文档格式保真 | docx 回写后 zip 结构不变（除被改的 XML），样式未丢 | `tests/doc/fidelity.mjs` |
-| run 拆分 | 单个姓名被拆进多个 `<w:r>` 仍能命中 | `tests/doc/docx-runs.mjs` |
-| 路径鲁棒性 | 中文路径/空格路径/深层目录（Windows） | `tests/doc/paths.mjs` |
-| 安全 | 预览不含完整 PII；日志不含明文；CSV 默认不落盘 | `tests/security/` |
+| 层级 | 用例 | 落点 | 状态 |
+|---|---|---|---|
+| 引擎等价 | 现有 57 组 golden 不变 | `tests/node/engine-equivalence.mjs` | ✅ 57/57 |
+| 归一化边界 | 单实体插值要吞、两实体相邻不吞 | `tests/normalize-sep.mjs` | ✅ 18 项 |
+| 纯文本往返 | 8 种格式逐字相等 | `tests/doc/roundtrip.mjs` | ✅ 75 项 |
+| OOXML 往返 | docx/xlsx/pptx + run 拆分 | `tests/doc/ooxml.mjs` | ✅ 33 项 |
+| 格式保真 | 段落/run 属性、表格、数量不变 | `tests/doc/fidelity.mjs` | ✅ 15 项 |
+| 只读格式 | pdf/doc/xls 识别 + 拒绝回写 | `tests/doc/readonly.mjs` | ✅ 12 项 |
+| CLI 集成 | 往返、批量、退出码、缺映射 | `tests/cli/integration.mjs` | ✅ 34 项 |
+| GUI worker | 脱敏/还原/掩码预览/只读/错误隔离 | `tests/gui/worker.mjs` | ✅ 25 项 |
+| 插件层 | 统一包、屏蔽词、显示还原、后台任务 | `tests/js/*.mjs` | ✅ 全绿 |
+| 副本一致性 | core 与插件内嵌副本不漂移 | `tools/check-engine-sync.mjs` | ✅ |
 
-**语料**：`testdata_v2/` 已有 7 类合成语料（gitignore），需补 docx run 拆分、xls、pdf 三类。
+**尚未覆盖**（需补）：
+- 路径鲁棒性专项（中文/空格/深层目录）——目前只在手工验证中覆盖
+- 真实 Word/WPS 产出的 docx（现有用例是手工构造的最小 OOXML）
+- 10MB+ 大文件与超长行
+- GUI 窗口级 E2E（依赖 Electron 二进制）
+
+**语料**：`testdata_v2/` 有 7 类合成语料（gitignore），可作大文件与真实格式的来源。
 
 ---
 
@@ -386,10 +404,11 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 | D0 | 平台范围 | **Windows only**，本期不做 Linux |
 | D1 | .doc 策略 | **A：只读检测** |
 | D2 | GUI 栈 | **Electron** |
-| D3 | SheetJS 来源 | **官方 CDN**（`xlsx-0.20.3.tgz`），不用 npm 旧版 |
+| D3 | SheetJS 来源 | **官方 CDN** → **实际降级为 .xls 只读**（CDN 约 4KB/s，2.4MB 多次下载被截断） |
 
-见文首「决策记录」。若将来 D3 的 CDN 通道不可用（如必须走内网 npm 镜像），
-降级为 .xls 只读，能力矩阵相应缩水。
+见文首「决策记录」。D3 的原计划是走官方 CDN 得到 .xls 回写；实施时实测该通道
+在本网络不可用，按预案降级为 .xls 只读（与 .pdf/.doc 一致，也与 Python 时代口径相同）。
+若将来网络或内网镜像能稳定提供 `xlsx-0.20.3.tgz`，可按 §3.2 的表恢复回写能力。
 
 ---
 

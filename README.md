@@ -71,26 +71,69 @@ pwsh -NoProfile -File tools/verify_install.ps1 -Repo . -DshHome $env:DSH_HOME
 1. 将 `.agent-presets/presidio-pii/bundle/cordis.patch.yml` 中的 `__REPO__`/`__DSH_HOME__` 占位符手动替换为实际路径。
 2. 在 DSH 会话内用 `plugin_manager` 的 `install_bundle`，`target` 指向 `plugins/dsh-presidio-pii/` 目录绝对路径，重启 DSH。
 
-## 快速开始
+## 命令行（CLI）
 
-在 DSH 会话中，PII 防护插件装好后无需任何命令——工具结果自动脱敏。回归测试与门禁在仓库根直接跑：
+处理文档时用 CLI 或 GUI。CLI 支持批量与目录递归：
 
 ```bash
-# Node 引擎等价性 / 字段 / 协议 / 四件套
-node tests/node/engine-equivalence.mjs
-node tests/node/extended-fields.mjs
-node tests/node/protocol-smoke.mjs
-node tests/node/guard-fs-tools.mjs
-node tests/node/preset-runtime-types.mjs
+# 安装（在仓库根）
+npm install
+npm link packages/cli     # 之后可直接用 pii 命令
 
-# 插件层（屏蔽词 / 统一包 / guard 显示 / 后台任务）
-node tests/js/plugin_terms.mjs plugins/dsh-presidio-pii/lib/terms.js
-node tests/js/plugin_unified.mjs
-node tests/js/plugin_display.mjs plugins/dsh-presidio-pii/lib/guard.js
-node tests/js/plugin_jobs.mjs plugins/dsh-presidio-pii/lib/guard.js
+# 脱敏：产物落到源文件旁 <名>-redacted/<原文件名>
+pii redact 工资表.xlsx 简历.docx
 
-# 阶段门禁
-node tools/check_phase1_gates.mjs
+# 批量：整个目录递归处理
+pii redact ./待发文件 -o ./输出
+
+# 还原：需要同目录的 .mapping.csv
+pii restore ./输出/工资表-redacted.xlsx
+
+# 只检测不落盘（对 pdf/doc/xls 等只读格式尤其适用）
+pii scan 合同.pdf
+```
+
+**映射文件是还原钥匙**：`redact` 会在产物旁生成 `<产物>.mapping.csv`，
+内含明文原文，等同钥匙。**对外只发脱敏产物，切勿把 mapping.csv 一起发出去。**
+
+支持的格式：
+
+| 类型 | 格式 | 能力 |
+|---|---|---|
+| 纯文本 | txt / md / csv / json / xml / html / eml | 脱敏 + 还原 |
+| Office（可回写） | docx / xlsx / pptx | 脱敏 + 还原，**保留原格式与样式** |
+| 旧格式（只读） | pdf / doc / xls | 仅检测并报告，不回写 |
+| RTF | rtf | 脱敏后输出为纯文本（原地改会损坏格式） |
+
+## 图形界面（GUI）
+
+Electron 桌面工具，给不写命令行的用户：拖入文件 → 点一下 → 生成脱敏副本。
+
+```bash
+npx electron packages/gui
+```
+
+> ⚠️ **当前未能验证**：Electron 二进制在本机下载失败（对外网络受限）。
+> 业务逻辑（`packages/gui/src/main/worker.mjs`）已隔离并通过 25 项测试，
+> 但窗口启动与打包尚未实测。详见 [`packages/gui/README.md`](packages/gui/README.md)。
+
+## 快速开始
+
+在 DSH 会话中，PII 防护插件装好后无需任何命令——工具结果自动脱敏。回归测试：
+
+```bash
+npm test    # 18 套：引擎等价 / 归一化 / 文档层 / CLI / GUI / 插件 / 副本一致性
+```
+
+单跑某套：
+
+```bash
+node tests/node/engine-equivalence.mjs   # golden 57/57
+node tests/doc/roundtrip.mjs             # 纯文本 8 格式往返
+node tests/doc/ooxml.mjs                 # docx/xlsx/pptx 含 run 拆分
+node tests/cli/integration.mjs           # CLI 端到端
+node tests/gui/worker.mjs                # GUI worker 逻辑
+node tests/js/plugin_unified.mjs         # 插件集成
 ```
 
 ## 自定义规则
@@ -136,8 +179,16 @@ node tools/check_phase1_gates.mjs
   - `src/normalize.mjs`：NFKC 归一化与数字内插值折叠。
   - `src/journal.mjs`：JSONL 审计日志（只存元数据，不含原文）。
   - `src/server.mjs`：stdio JSON 行协议常驻服务（`redact` / `restore`）。
+  - `src/io.mjs`：映射 CSV 与输出路径计算（CLI/GUI 共用同一口径）。
+  - `src/documents/`：文档层。`text.mjs` 处理纯文本族，`ooxml.mjs` 处理
+    docx/xlsx/pptx（fflate 解包后原位替换 XML 文本节点，保留原格式），
+    `readonly.mjs` 处理 pdf/doc/xls（只检测不回写）。
   - `assets/`：词表（`surnames.txt`、`admin_areas.txt`、`titles.txt`）。
   - `rule_libraries/`：内置 JSON 规则库，与用户规则一并加载。
+- **`packages/cli/`（`@dsh-pii/cli`）**：命令行，`pii redact|restore|scan`。
+  支持目录批量；redact 在产物旁生成 `.mapping.csv` 作为还原钥匙。
+- **`packages/gui/`（`@dsh-pii/gui`）**：Electron 桌面工具，双 Tab（脱敏/还原）。
+  识别与解析全部复用 core，渲染层只做 UI 且预览一律掩码。
 - **`node_pii/`**：兼容薄壳，`export *` 转发到 `packages/core/src/`。保留是为了让既有
   测试与插件路径继续可用；新代码应直接引 `@dsh-pii/core`。
 - **`docs/PLAN-productization.md`**：产品化总计划（CLI / GUI / DSH 三端 + 文档层）。

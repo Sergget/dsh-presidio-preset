@@ -71,26 +71,72 @@ If `git clone` fails on network or certificate errors:
 1. Replace the `__REPO__`/`__DSH_HOME__` placeholders in `.agent-presets/presidio-pii/bundle/cordis.patch.yml` manually.
 2. In a DSH session, use `plugin_manager`'s `install_bundle` with `target` pointing at the absolute path of `plugins/dsh-presidio-pii/`, then restart DSH.
 
-## Quick Start
+## Command line (CLI)
 
-Inside a DSH session, once the PII guard plugin is installed, no commands are needed — tool results are redacted automatically. Run the regression suites from the repository root:
+Use the CLI or GUI to process documents. The CLI supports batch and directory recursion:
 
 ```bash
-# Node engine equivalence / fields / protocol / four-tool surface
-node tests/node/engine-equivalence.mjs
-node tests/node/extended-fields.mjs
-node tests/node/protocol-smoke.mjs
-node tests/node/guard-fs-tools.mjs
-node tests/node/preset-runtime-types.mjs
+# Install (from the repo root)
+npm install
+npm link packages/cli     # the `pii` command becomes available
 
-# Plugin layer (blocklist / unified bundle / guard display / background jobs)
-node tests/js/plugin_terms.mjs plugins/dsh-presidio-pii/lib/terms.js
-node tests/js/plugin_unified.mjs
-node tests/js/plugin_display.mjs plugins/dsh-presidio-pii/lib/guard.js
-node tests/js/plugin_jobs.mjs plugins/dsh-presidio-pii/lib/guard.js
+# Redact: output lands next to the source as <name>-redacted/<original name>
+pii redact payroll.xlsx resume.docx
 
-# Phase gates
-node tools/check_phase1_gates.mjs
+# Batch: recurse an entire directory
+pii redact ./to-send -o ./out
+
+# Restore: requires the .mapping.csv next to the redacted file
+pii restore ./out/payroll-redacted.xlsx
+
+# Detect only, write nothing (handy for read-only formats)
+pii scan contract.pdf
+```
+
+**The mapping file is the key**: `redact` writes `<output>.mapping.csv` next to the
+redacted file. It contains the original plaintext and is equivalent to a decryption key.
+**Send only the redacted output — never ship the mapping.csv alongside it.**
+
+Supported formats:
+
+| Type | Formats | Capability |
+|---|---|---|
+| Plain text | txt / md / csv / json / xml / html / eml | redact + restore |
+| Office (writable) | docx / xlsx / pptx | redact + restore, **original formatting preserved** |
+| Legacy (read-only) | pdf / doc / xls | detect and report only, no write-back |
+| RTF | rtf | redacted output is plain text (in-place editing would corrupt the format) |
+
+## Graphical interface (GUI)
+
+An Electron desktop tool for users who don't write commands: drop files in, click once,
+get a redacted copy.
+
+```bash
+npx electron packages/gui
+```
+
+> ⚠️ **Not yet verified**: the Electron binary failed to download on this machine
+> (restricted outbound network). The business logic
+> (`packages/gui/src/main/worker.mjs`) is isolated and covered by 25 tests, but window
+> launch and packaging have not been exercised. See [`packages/gui/README.md`](packages/gui/README.md).
+
+## Quick Start
+
+Inside a DSH session, once the PII guard plugin is installed, no commands are needed — tool results are redacted automatically. Run the regression suites:
+
+```bash
+npm test    # 18 suites: engine equivalence / normalize / documents / CLI / GUI / plugin / mirror sync
+```
+
+Run one suite at a time:
+
+```bash
+node tests/node/engine-equivalence.mjs   # golden 57/57
+node tests/doc/roundtrip.mjs             # 8 plain-text formats round-trip
+node tests/doc/ooxml.mjs                 # docx/xlsx/pptx incl. run splitting
+node tests/cli/integration.mjs           # CLI end-to-end
+node tests/gui/worker.mjs                # GUI worker logic
+node tests/js/plugin_unified.mjs         # plugin integration
 ```
 
 ## Custom Rules
@@ -141,8 +187,19 @@ for the complete field reference and the agent rule-authoring workflow.
   - `src/normalize.mjs`: NFKC normalization and in-number separator folding.
   - `src/journal.mjs`: JSONL audit log (metadata only, no original text).
   - `src/server.mjs`: stdio JSON-line protocol service (`redact` / `restore`).
+  - `src/io.mjs`: mapping CSV and output-path computation (shared by CLI and GUI).
+  - `src/documents/`: the document layer. `text.mjs` handles plain-text formats,
+    `ooxml.mjs` handles docx/xlsx/pptx (unzip via fflate, replace XML text nodes in
+    place, preserving the original formatting), and `readonly.mjs` handles
+    pdf/doc/xls (detect only, no write-back).
   - `assets/`: wordlists (`surnames.txt`, `admin_areas.txt`, `titles.txt`).
   - `rule_libraries/`: built-in JSON rule libraries, loaded alongside user rules.
+- **`packages/cli/` (`@dsh-pii/cli`)**: command line, `pii redact|restore|scan`.
+  Supports directory recursion; `redact` writes a `.mapping.csv` next to the output
+  as the restoration key.
+- **`packages/gui/` (`@dsh-pii/gui`)**: Electron desktop tool with two tabs
+  (redact / restore). Recognition and parsing are fully delegated to core; the
+  renderer only does UI and always masks previews.
 - **`node_pii/`**: compatibility shims, `export *` re-exporting from `packages/core/src/`.
   Kept so existing tests and plugin paths keep working; new code should import `@dsh-pii/core`.
 - **`docs/PLAN-productization.md`**: productization plan (CLI / GUI / DSH + document layer).
