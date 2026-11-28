@@ -13,5 +13,11 @@ export {
   getEngine, getJournal, resetSingleton, beforeLlm, afterLlm,
 } from './hooks.mjs';
 
+// 映射文件与输出路径：CLI 与 GUI 共用同一套口径
+export {
+  PH_RE, placeholderType, outputPathFor, mappingPathFor,
+  writeMappingCsv, readMappingCsv, findMappingFor, restoreWithMap, maskForPreview,
+} from './io.mjs';
+
 // 默认导出保留 Engine，兼容 `import Engine from '@dsh-pii/core'` 的写法
 export { Engine as default } from './engine.mjs';

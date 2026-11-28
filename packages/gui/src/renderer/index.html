@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>PII 脱敏工具</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>PII 脱敏工具</h1>
+    <p class="sub">本地运行 · 不上传 · 可逆</p>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="redact" role="tab">脱敏</button>
+    <button class="tab" data-tab="restore" role="tab">还原</button>
+  </nav>
+
+  <!-- 脱敏页 -->
+  <section id="panel-redact" class="panel active">
+    <div id="drop-redact" class="dropzone">
+      <p class="drop-title">把文件或文件夹拖到这里</p>
+      <p class="drop-hint">支持 txt / md / csv / json / xml / html / eml / rtf / docx / xlsx / pptx</p>
+      <p class="drop-hint muted">pdf / doc / xls 为只读检测，只能识别不能回写</p>
+      <button id="pick-redact">选择文件</button>
+      <button id="pick-folder-redact">选择文件夹</button>
+    </div>
+    <div id="out-redact" class="outdir hidden">
+      <span>输出目录：</span><code id="out-redact-path"></code>
+      <button id="change-out-redact" class="link">更改</button>
+      <button id="clear-out-redact" class="link">恢复默认</button>
+    </div>
+    <button id="start-redact" class="primary" disabled>开始脱敏</button>
+  </section>
+
+  <!-- 还原页 -->
+  <section id="panel-restore" class="panel">
+    <div id="drop-restore" class="dropzone">
+      <p class="drop-title">把脱敏后的文件拖到这里</p>
+      <p class="drop-hint muted">需要在同目录找到 .mapping.csv 映射文件才能还原</p>
+      <button id="pick-restore">选择文件</button>
+      <button id="pick-folder-restore">选择文件夹</button>
+    </div>
+    <div id="out-restore" class="outdir hidden">
+      <span>输出目录：</span><code id="out-restore-path"></code>
+      <button id="change-out-restore" class="link">更改</button>
+      <button id="clear-out-restore" class="link">恢复默认</button>
+    </div>
+    <p class="warn">映射文件是还原的钥匙，请单独保管，<strong>不要</strong>和脱敏文件一起发给别人。</p>
+    <button id="start-restore" class="primary" disabled>开始还原</button>
+  </section>
+
+  <!-- 进度与结果 -->
+  <section id="progress" class="hidden">
+    <div class="bar"><div id="bar-fill"></div></div>
+    <p id="progress-text"></p>
+  </section>
+
+  <section id="result" class="hidden">
+    <h2 id="result-title"></h2>
+    <ul id="file-list"></ul>
+    <div id="summary"></div>
+  </section>
+
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>

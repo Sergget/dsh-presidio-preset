@@ -15,6 +15,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Engine } from '@dsh-pii/core';
 import { extractUnits, writeUnits, READ_ONLY_NOTES } from '@dsh-pii/core/documents';
+import {
+  outputPathFor, mappingPathFor, writeMappingCsv, readMappingCsv, restoreWithMap, findMappingFor,
+} from '@dsh-pii/core/io';
 
 const EXIT = { OK: 0, FAIL: 1, USAGE: 2, UNSUPPORTED: 3 };
 
@@ -81,25 +84,6 @@ function expandInputs(inputs) {
 }
 
 /**
- * 由输入文件与输出根推导输出路径。
- * @param {string} file
- * @param {string} baseDir 输入时的基准目录，用于保留相对结构
- * @param {string|null} outDir
- * @param {string} suffix  'redacted' | 'restored'
- * @returns {string}
- */
-function outputPathFor(file, baseDir, outDir, suffix) {
-  const ext = path.extname(file);
-  const stem = path.basename(file, ext);
-  if (outDir) {
-    const rel = path.relative(baseDir, path.dirname(file));
-    return path.join(outDir, rel === '' ? '.' : rel, `${stem}-${suffix}${ext}`);
-  }
-  // 默认布局：源文件旁 <名>-<suffix>/<原文件名>（保持文件名与扩展名不变）
-  return path.join(path.dirname(file), `${stem}-${suffix}`, path.basename(file));
-}
-
-/**
  * 构造引擎；只传显式配置，避免隐式读 preset。
  * @param {object} opts
  * @returns {Engine}
@@ -112,86 +96,6 @@ function makeEngine(opts) {
   }
   if (opts.rules) cfg.customRules = opts.rules;
   return new Engine(cfg);
-}
-
-/**
- * 映射文件的读写。
- *
- * redact 与 restore 是两个独立进程，内存映射不跨进程保留，
- * 因此「还原」必须依赖落盘的映射文件。格式与 Python 时代一致：CSV，
- * 列为 idx,ptype,placeholder,original，UTF-8 带 BOM（Excel 可直接打开）。
- *
- * 安全提示：该文件含**明文原文**，等同于钥匙，必须与脱敏产物分开保管。
- */
-function mappingPathFor(outPath) {
-  return `${outPath}.mapping.csv`;
-}
-
-/**
- * 写映射 CSV。
- * @param {string} outPath 脱敏产物路径（映射写在它旁边）
- * @param {Array<{idx:number, ptype:string, placeholder:string, original:string}>} rows
- */
-function writeMappingCsv(outPath, rows) {
-  if (!rows.length) return null;
-  const p = mappingPathFor(outPath);
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  const esc = (s) => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-  const body = ['idx,ptype,placeholder,original']
-    .concat(rows.map((r) => [r.idx, r.ptype, esc(r.placeholder), esc(r.original)].join(',')))
-    .join('\r\n');
-  // BOM 让 Excel 正确识别 UTF-8
-  fs.writeFileSync(p, `﻿${body}\r\n`, 'utf8');
-  return p;
-}
-
-/**
- * 读映射 CSV，返回 placeholder -> original 的映射表。
- * @param {string} csvPath
- * @returns {Map<string,string>}
- */
-function readMappingCsv(csvPath) {
-  const raw = fs.readFileSync(csvPath, 'utf8').replace(/^﻿/, '');
-  const lines = raw.split(/\r?\n/).filter((l) => l.trim());
-  if (!lines.length) return new Map();
-  const parseLine = (line) => {
-    const cells = []; let cur = ''; let q = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (q) {
-        if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
-        else cur += ch;
-      } else if (ch === '"') q = true;
-      else if (ch === ',') { cells.push(cur); cur = ''; }
-      else cur += ch;
-    }
-    cells.push(cur);
-    return cells;
-  };
-  // 跳过表头
-  const map = new Map();
-  for (const line of lines.slice(1)) {
-    const [, , placeholder, original] = parseLine(line);
-    if (placeholder) map.set(placeholder, original ?? '');
-  }
-  return map;
-}
-
-/**
- * 用映射表还原文本（占位符 -> 原文）。
- * @param {string} text
- * @param {Map<string,string>} map
- * @returns {{text: string, n: number}}
- */
-function restoreWithMap(text, map) {
-  let n = 0;
-  const out = text.replace(/⟦PII:[A-Z_]+:\d+⟧/g, (ph) => {
-    const orig = map.get(ph);
-    if (orig === undefined) return ph;
-    n++;
-    return orig;
-  });
-  return { text: out, n };
 }
 
 /**
@@ -236,12 +140,8 @@ async function processFile(file, mode, engine, sid, opts, baseDir) {
         }
       }
     } else {
-      // restore 依赖落盘映射：同目录找 <文件名>.mapping.csv
-      const csvCandidates = [
-        `${file}.mapping.csv`,
-        path.join(path.dirname(file), '..', `${path.basename(path.dirname(path.dirname(file)))}.mapping.csv`),
-      ];
-      const csv = csvCandidates.find((p) => fs.existsSync(p));
+      // restore 依赖落盘映射；查找规则由 core 统一
+      const csv = findMappingFor(file);
       if (!csv) throw new Error(`未找到映射文件 ${mappingPathFor(file)}，无法还原`);
       const map = readMappingCsv(csv);
       for (const u of units) {
@@ -253,31 +153,15 @@ async function processFile(file, mode, engine, sid, opts, baseDir) {
 
     // 输出目录用过去分词（-redacted / -restored），而不是命令名。
     const suffix = mode === 'redact' ? 'redacted' : 'restored';
-    // restore 的输入常是 a-redacted/a.txt：输出应落在 a-redacted/a-restored/a.txt，
-    // 去掉文件名里的 -redacted 后缀，避免出现 a-redacted-restored.txt。
-    let srcForName = file;
-    if (mode === 'restore') {
-      const parent = path.basename(path.dirname(file));
-      if (parent.endsWith('-redacted')) {
-        srcForName = path.join(path.dirname(path.dirname(file)), path.basename(file));
-      } else {
-        const stem = path.basename(file, path.extname(file));
-        if (stem.endsWith('-redacted')) {
-          srcForName = path.join(path.dirname(file), `${stem.slice(0, -'-redacted'.length)}${path.extname(file)}`);
-        }
-      }
-    }
-    const outPath = outputPathFor(srcForName, baseDir, opts.outDir, suffix);
+    // 输出路径由 core 统一计算（含 restore 的 -redacted 剥离），两端口径一致。
+    const outPath = outputPathFor(file, suffix, opts.outDir, baseDir);
     await writeUnits(file, outPath, unitMap);
     res.output = outPath;
 
     // 脱敏产物落盘映射：restore 靠它跨进程还原。
-    // 映射默认写在与产物同目录（与 Python 时代 <out>.mapping.csv 一致）。
+    // 映射与产物同目录同前缀，格式由 core 统一（含表头、BOM、类型列）。
     if (mode === 'redact' && mappingRows.length) {
-      res.mappingFile = writeMappingCsv(outPath, mappingRows.map((r, i) => {
-        const [, ptype] = /⟦PII:([A-Z_]+):/.exec(r.placeholder) || [null, 'UNKNOWN'];
-        return { idx: i, ptype, placeholder: r.placeholder, original: r.original };
-      }));
+      res.mappingFile = writeMappingCsv(outPath, mappingRows);
     }
     res.ok = true;
   } catch (e) {

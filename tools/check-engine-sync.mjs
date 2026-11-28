@@ -16,9 +16,11 @@ const CORE = path.join(REPO, 'packages', 'core', 'src');
 const PLUGIN = path.join(REPO, 'plugins', 'dsh-presidio-pii', 'node_pii');
 const FIX = process.argv.includes('--fix');
 
-// hooks.mjs 的默认路径解析必须按各自布局推断，天然不同，故不参与比对。
-// index.mjs 是 core 包的公共出口，插件按内部路径引用，不需要它。
-const SKIP = new Set(['hooks.mjs', 'index.mjs']);
+// hooks.mjs   ：默认路径解析必须按各自布局推断，天然不同。
+// index.mjs   ：core 包的公共出口，插件按内部路径引用，不需要它。
+// io.mjs      ：映射 CSV 与输出路径的共用逻辑，供 CLI/GUI 使用；
+//               插件只做工具结果拦截，不落盘、不需要这套 I/O。
+const SKIP = new Set(['hooks.mjs', 'index.mjs', 'io.mjs']);
 
 function listMjs(dir) {
   if (!fs.existsSync(dir)) return [];

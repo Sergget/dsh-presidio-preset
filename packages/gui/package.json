@@ -1,0 +1,17 @@
+{
+  "name": "@dsh-pii/gui",
+  "version": "0.1.0",
+  "description": "Windows desktop PII redaction/restoration tool (Electron).",
+  "type": "module",
+  "private": true,
+  "main": "./src/main/index.mjs",
+  "dependencies": {
+    "@dsh-pii/core": "*"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

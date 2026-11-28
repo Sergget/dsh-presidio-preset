@@ -1,0 +1,191 @@
+// 渲染进程：只管 UI 交互与展示，不做任何识别或文件解析。
+//
+// 拖拽：Electron 下 File 对象拿不到真实路径（安全限制），
+// 用 webUtils.getPathForFile 取；拿不到时回退到「选择文件」对话框。
+
+const state = {
+  mode: 'redact',
+  files: { redact: [], restore: [] },
+  outDir: { redact: null, restore: null },
+};
+
+const $ = (id) => document.getElementById(id);
+
+// ── Tab 切换 ────────────────────────────────────────────────────────────────
+document.querySelectorAll('.tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+    btn.classList.add('active');
+    state.mode = btn.dataset.tab;
+    $(`panel-${state.mode}`).classList.add('active');
+  });
+});
+
+// ── 选择文件 / 文件夹 ───────────────────────────────────────────────────────
+async function pickFiles(mode) {
+  const paths = await window.api.openFiles();
+  if (paths.length) addFiles(mode, paths);
+}
+
+async function pickFolder(mode) {
+  const dir = await window.api.openFolder();
+  if (dir) addFiles(mode, [dir]);
+}
+
+function addFiles(mode, paths) {
+  state.files[mode] = [...new Set([...state.files[mode], ...paths])];
+  syncButtons();
+}
+
+function syncButtons() {
+  for (const mode of ['redact', 'restore']) {
+    const btn = $(`start-${mode}`);
+    btn.disabled = state.files[mode].length === 0;
+    btn.textContent = state.files[mode].length
+      ? `开始${mode === 'redact' ? '脱敏' : '还原'}（${state.files[mode].length} 项）`
+      : `开始${mode === 'redact' ? '脱敏' : '还原'}`;
+  }
+}
+
+$('pick-redact').addEventListener('click', () => pickFiles('redact'));
+$('pick-folder-redact').addEventListener('click', () => pickFolder('redact'));
+$('pick-restore').addEventListener('click', () => pickFiles('restore'));
+$('pick-folder-restore').addEventListener('click', () => pickFolder('restore'));
+
+// ── 拖拽 ────────────────────────────────────────────────────────────────────
+for (const mode of ['redact', 'restore']) {
+  const zone = $(`drop-${mode}`);
+  zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('over'));
+  zone.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    zone.classList.remove('over');
+    const paths = [];
+    for (const f of e.dataTransfer.files) {
+      // Electron 通过 webUtils 暴露真实路径；渲染进程无直接 fs
+      const p = window.api.pathForFile?.(f);
+      if (p) paths.push(p);
+    }
+    if (!paths.length) {
+      // 拿不到路径时退回对话框，避免静默失败
+      await pickFiles(mode);
+      return;
+    }
+    addFiles(mode, paths);
+  });
+}
+
+// ── 输出目录 ────────────────────────────────────────────────────────────────
+for (const mode of ['redact', 'restore']) {
+  $(`change-out-${mode}`).addEventListener('click', async () => {
+    const dir = await window.api.chooseOutput();
+    if (dir) { state.outDir[mode] = dir; renderOutDir(mode); }
+  });
+  $(`clear-out-${mode}`).addEventListener('click', () => {
+    state.outDir[mode] = null;
+    renderOutDir(mode);
+  });
+}
+
+function renderOutDir(mode) {
+  const el = $(`out-${mode}`);
+  const pathEl = $(`out-${mode}-path`);
+  if (state.outDir[mode]) {
+    el.classList.remove('hidden');
+    pathEl.textContent = state.outDir[mode];
+  } else {
+    el.classList.add('hidden');
+  }
+}
+
+// ── 执行任务 ────────────────────────────────────────────────────────────────
+function resetUI(mode) {
+  $('progress').classList.remove('hidden');
+  $('result').classList.add('hidden');
+  $('bar-fill').style.width = '0%';
+  $('progress-text').textContent = '准备中…';
+  $(`start-${mode}`).disabled = true;
+}
+
+let collected = [];
+
+window.api.onProgress((msg) => {
+  if (msg.kind === 'file') {
+    collected.push(msg);
+    const pct = Math.round(((msg.index + 1) / msg.total) * 100);
+    $('bar-fill').style.width = `${pct}%`;
+    $('progress-text').textContent = `(${msg.index + 1}/${msg.total}) ${msg.file}`;
+  } else if (msg.kind === 'summary') {
+    showSummary(msg);
+  } else if (msg.kind === 'fatal') {
+    $('progress-text').textContent = `失败：${msg.message}`;
+  }
+});
+
+window.api.onError((msg) => {
+  $('progress-text').textContent = `出错：${msg.message}`;
+});
+
+window.api.onDone(() => {
+  $('progress').classList.add('hidden');
+  $(`start-${state.mode}`).disabled = false;
+});
+
+function showSummary(sum) {
+  $('result').classList.remove('hidden');
+  $('result-title').textContent = state.mode === 'redact' ? '脱敏完成' : '还原完成';
+
+  const list = $('file-list');
+  list.innerHTML = '';
+  for (const f of collected) {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = f.file;
+    const status = document.createElement('span');
+    status.className = `status ${f.status === 'failed' ? 'failed' : f.status === 'readonly' ? 'readonly' : 'ok'}`;
+    status.textContent = f.status === 'failed'
+      ? `失败：${f.error}`
+      : f.status === 'readonly'
+        ? '仅检测（不回写）'
+        : f.status === 'redacted'
+          ? `已脱敏 ${f.replaced} 处`
+          : `已还原 ${f.restored} 处`;
+    li.append(name, status);
+    list.append(li);
+  }
+
+  const parts = [`成功 ${sum.ok} / 共 ${sum.total}`];
+  if (sum.failed) parts.push(`失败 ${sum.failed}`);
+  if (sum.replaced) parts.push(`脱敏 ${sum.replaced} 处`);
+  if (sum.restored) parts.push(`还原 ${sum.restored} 处`);
+  const types = Object.entries(sum.entities || {}).map(([k, v]) => `${k} ${v}`).join(' · ');
+
+  let html = parts.join(' · ');
+  if (types) html += `<br>实体分布：${types}`;
+  // 预览只展示掩码值，完整 PII 永不上屏
+  if (sum.preview?.length) {
+    html += `<div class="preview">识别预览（已掩码）：<br>${sum.preview
+      .map((p) => `${p.type}: ${p.masked}`).join('<br>')}</div>`;
+  }
+  if (sum.errors?.length) {
+    html += `<br><span style="color:#b91c1c">${sum.errors.map((e) => `${e.file}: ${e.message}`).join('<br>')}</span>`;
+  }
+  $('summary').innerHTML = html;
+  $('bar-fill').style.width = '100%';
+}
+
+for (const mode of ['redact', 'restore']) {
+  $(`start-${mode}`).addEventListener('click', async () => {
+    collected = [];
+    resetUI(mode);
+    await window.api.startTask(mode, {
+      files: state.files[mode],
+      outDir: state.outDir[mode],
+      whitelist: [],
+    });
+  });
+}
+
+syncButtons();
