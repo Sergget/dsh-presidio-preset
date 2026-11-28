@@ -12,8 +12,9 @@
     "test:normalize": "node tests/normalize-sep.mjs",
     "test:doc": "node tests/doc/roundtrip.mjs && node tests/doc/ooxml.mjs && node tests/doc/fidelity.mjs && node tests/doc/readonly.mjs",
     "test:plugin": "node tests/js/plugin_unified.mjs",
+    "test:cli": "node tests/cli/integration.mjs",
     "check:sync": "node tools/check-engine-sync.mjs",
-    "test": "npm run test:engine && npm run test:normalize && npm run test:doc && npm run test:plugin && npm run check:sync"
+    "test": "npm run test:engine && npm run test:normalize && npm run test:doc && npm run test:cli && npm run test:plugin && npm run check:sync"
   },
   "dependencies": {
     "fflate": "^0.8.3",

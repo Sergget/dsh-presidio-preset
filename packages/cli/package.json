@@ -1,0 +1,20 @@
+{
+  "name": "@dsh-pii/cli",
+  "version": "0.1.0",
+  "description": "Command-line PII redaction/restoration for Windows.",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "pii": "./src/index.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@dsh-pii/core": "*"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

@@ -15,6 +15,8 @@
     "./journal": "./src/journal.mjs",
     "./hooks": "./src/hooks.mjs",
     "./server": "./src/server.mjs",
+    "./documents": "./src/documents/index.mjs",
+    "./documents/*": "./src/documents/*",
     "./assets/*": "./assets/*",
     "./rule_libraries/*": "./rule_libraries/*",
     "./package.json": "./package.json"
