@@ -20,7 +20,11 @@ The whole runtime is dependency-free ESM: eight modules under `node_pii/` plus t
 - **SQLite Session Registry**: Tracks session-specific mappings in a lightweight local SQLite database (`node:sqlite`) to guarantee 100% loss-less text restoration after the LLM responds.
 - **Whitelist**: protect specific keywords — `PII_DSH_WHITELIST` pointing at a whitelist file, or `config.whitelist_path` in the data directory's `preset.json`. Any detected entity that overlaps a protected term is left untouched.
 
-> **Retired capabilities**: the Python engine (`presidio_pii/`), the CLI (`presidio_pii.cli`), Office document parsing (`.docx`/`.xlsx`/`.pptx`), and jieba segmentation were all removed with the Node engine migration. `read_redacted` reads plain UTF-8 text only; convert Office binaries to text first. The historical implementation lives on the `master` branch and under `docs/archive/`.
+> **Retired capabilities**: the Python engine (`presidio_pii/`), the CLI (`presidio_pii.cli`), and jieba segmentation were all removed with the Node engine migration. `read_redacted` reads plain UTF-8 text only; convert Office binaries to text first. The historical implementation lives on the `master` branch and under `docs/archive/`.
+>
+> **Office format support is planned**: `.docx`/`.xlsx`/`.xls`/`.pptx` read/write will live in a
+> separate document layer inside `@dsh-pii/core`, used by the CLI and GUI (the DSH plugin keeps
+> plain-text interception only). See [docs/PLAN-productization.md](docs/PLAN-productization.md).
 
 ## Installation & Deployment
 

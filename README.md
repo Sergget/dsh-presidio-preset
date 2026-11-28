@@ -20,7 +20,11 @@
 - **SQLite 会话映射库**：按会话记录映射关系，存于本地轻量 SQLite 数据库（`node:sqlite`），保证 LLM 返回后文本可 100% 无损还原。
 - **白名单**：指定关键词不替换——环境变量 `PII_DSH_WHITELIST` 指向白名单文件，或由数据目录 `preset.json` 的 `config.whitelist_path` 指定。与白名单区域重叠的实体一律保留。
 
-> **已退役的能力**：Python 引擎（`presidio_pii/`）、CLI（`presidio_pii.cli`）、Office 文档（`.docx`/`.xlsx`/`.pptx`）解析与 jieba 分词已随 Node 引擎迁移全部移除。`read_redacted` 只按 UTF-8 读纯文本；对 Office 二进制请先自行转成文本再读。历史实现见 `master` 分支与 `docs/archive/`。
+> **已退役的能力**：Python 引擎（`presidio_pii/`）、CLI（`presidio_pii.cli`）、jieba 分词已随 Node 引擎迁移全部移除。`read_redacted` 只按 UTF-8 读纯文本；对 Office 二进制请先自行转成文本再读。历史实现见 `master` 分支与 `docs/archive/`。
+>
+> **Office 格式能力规划中**：`.docx`/`.xlsx`/`.xls`/`.pptx` 的读写将由独立的 `@dsh-pii/core` 文档层提供，
+> 供 CLI 与 GUI 使用（DSH 插件侧仍保持纯文本拦截）。方案与里程碑见
+> [docs/PLAN-productization.md](docs/PLAN-productization.md)。
 
 ## 安装与部署
 

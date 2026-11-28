@@ -7,13 +7,19 @@
 
 ## 0. 当前状态（2026-11-27 更新）
 
-原先的硬阻塞已解除：总计划 §3 给出了文档层方案，Office 格式由 `packages/core/documents/`
-处理（docx/xlsx/pptx 用 fflate 原位替换，xls 用 SheetJS，pdf 只读）。
+阻塞已解除，相关决策已拍板：
 
-**技术方案请看 [PLAN-productization.md](PLAN-productization.md)**，本文以下内容
+| 决策 | 结论 |
+|---|---|
+| GUI 技术栈 | **Electron** |
+| 平台 | **仅 Windows**（CLI 也不做 Linux） |
+| `.doc` | 只读检测，拖入后提示输出为 `.txt`/`.docx` |
+| 依赖来源 | SheetJS 走官方 CDN |
+
+**完整技术方案见 [PLAN-productization.md](PLAN-productization.md)**，本文以下内容
 （用户、场景、交互细节、验收用例）仍是 GUI 的设计依据。
 
-三个待决策点见总计划 §9（.doc 策略 / GUI 栈 / SheetJS 来源）。
+实现前置依赖：`@dsh-pii/core` 的文档层（总计划 M1/M2）必须先完成，否则 GUI 无 Office 能力可用。
 
 ## 1. 目标
 
@@ -57,8 +63,8 @@
 ## 4. 技术方案（⚠️ 已由总计划取代）
 
 > 本节原有的 PySide6 / `presidio_pii` / PyInstaller 方案已失效。
-> 现行方案见 [PLAN-productization.md](PLAN-productization.md) §5：GUI 与 CLI、DSH 插件
-> 共用 `@dsh-pii/core`，GUI 栈待定（Electron / Tauri / 复用 DSH Web）。
+> 现行方案见 [PLAN-productization.md](PLAN-productization.md) §5：**Electron**，
+> 与 CLI、DSH 插件共用 `@dsh-pii/core`，仅适配 Windows。
 > 以下保留的只有与栈无关的交互与验收要点。
 
 ### 4.1 交互骨架
@@ -70,8 +76,8 @@
 - GUI 只做入口与进度展示，不实现任何识别或文档解析逻辑。
 
 ### 4.3 线程与进度
-- 批量任务跑在 worker 线程，UI 不冻结；进度按文件数推进。
-- 取消在文件边界检查。
+- 批量任务跑在 `worker_threads`，主进程只做 UI；进度经 `MessagePort` 回传。
+- 取消用 `AbortController`，在文件边界检查。
 
 ### 4.4 中文与路径
 - Windows 中文路径/文件名必须支持；统一 UTF-8；日志不打印完整 PII。
@@ -87,7 +93,7 @@
 | G0 | 窗口骨架、拖拽、单文件脱敏、进度、打开输出目录 | 拖一个 xlsx 进去，点一下，生成 `-redacted` |
 | G1 | 文件夹批量、汇总统计、还原页、映射自动查找 | 10 个文件批量成功；还原无损 |
 | G2 | 白名单、自定义规则、错误处理、日志脱敏 | 公司名不被替换；错误文件不中断整批 |
-| G3 | 打包、无控制台、安装包/绿色版 | 干净 Windows 上双击可用 |
+| G3 | Electron 打包（electron-builder）、免安装绿色版 + NSIS 安装包 | 干净 Windows 上双击可用 |
 | G4（可选） | 授权/付费、更新提示、崩溃上报（本地） | 与销售流程对齐后再做 |
 
 ## 6. 测试
@@ -160,7 +166,7 @@
 - [ ] 打包后 GUI 烟测
 
 ### G3
-- [ ] 打包为免安装版/绿色版、无控制台
+- [ ] electron-builder 配置，产出免安装绿色版 + NSIS 安装包
 - [ ] 干净 Windows 双击可用
 - [ ] 验收：打包后复跑 GUI 烟测
 
