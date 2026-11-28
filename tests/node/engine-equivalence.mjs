@@ -11,7 +11,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../..');
 const GOLDEN = JSON.parse(fs.readFileSync(path.join(HERE, 'golden.json'), 'utf8'));
 // Phase 0.8：golden 含 7 个扩展字段样本，双端必须加载同一份规则库才可比
-const EXTENDED_RULES = path.join(REPO, 'rule_libraries', 'extended-fields.json');
+const EXTENDED_RULES = path.join(REPO, 'packages', 'core', 'rule_libraries', 'extended-fields.json');
 
 let passed = 0, failed = 0;
 const failures = [];

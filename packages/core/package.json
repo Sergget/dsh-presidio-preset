@@ -1,0 +1,30 @@
+{
+  "name": "@dsh-pii/core",
+  "version": "0.1.0",
+  "description": "PII redaction/restoration engine core: recognizers, engine pipeline, session registry, custom rules. Zero npm dependencies.",
+  "type": "module",
+  "private": true,
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./engine": "./src/engine.mjs",
+    "./recognizers": "./src/recognizers.mjs",
+    "./normalize": "./src/normalize.mjs",
+    "./custom_rules": "./src/custom_rules.mjs",
+    "./db": "./src/db.mjs",
+    "./journal": "./src/journal.mjs",
+    "./hooks": "./src/hooks.mjs",
+    "./server": "./src/server.mjs",
+    "./assets/*": "./assets/*",
+    "./rule_libraries/*": "./rule_libraries/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src/",
+    "assets/",
+    "rule_libraries/"
+  ],
+  "engines": {
+    "node": ">=22.5"
+  }
+}

@@ -3,12 +3,13 @@
   DSH Presidio PII 统一单插件安装后自检（verify_install）。
 
 .DESCRIPTION
-  一条命令输出 5 项 PASS/FAIL/SKIP 及失败原因：
+  一条命令输出 6 项 PASS/FAIL/SKIP 及失败原因：
     1. Node 引擎语法：node --check plugins/dsh-presidio-pii/node_pii/server.mjs
     2. 统一插件集成测试：node tests/js/plugin_unified.mjs
     3. bundle enabled：检查 $DshHome/profiles/*/package.json 中是否已安装 dsh-presidio-pii
     4. 冲突与残留检查：确认 $DshHome/cordis.patch.yml 无内联 preset-presidio-pii 冲突，且无散装副本
     5. preset 插件校验：node tools/verify_preset_plugins.mjs
+    6. 引擎副本一致性：node tools/check-engine-sync.mjs（core 实现 vs 插件内嵌副本）
 #>
 [CmdletBinding()]
 param(
@@ -148,6 +149,18 @@ try {
   } catch {
     Add-Result -Name "preset 插件校验" -Status FAIL -Detail "异常: $($_.Exception.Message)"
   }
+# ── 6. 引擎副本一致性（core 实现 vs 插件内嵌副本）────────────────────────
+  # 插件必须自包含，因此 node_pii/ 是真实实现而非薄壳；这条防止两侧悄悄漂移。
+  try {
+    $syncOut = & node tools/check-engine-sync.mjs 2>&1
+    if ($LASTEXITCODE -eq 0) {
+      Add-Result -Name "引擎副本一致性" -Status PASS -Detail (($syncOut | Select-Object -Last 1) -join '')
+    } else {
+      Add-Result -Name "引擎副本一致性" -Status FAIL -Detail (($syncOut | Select-Object -Last 4) -join ' | ')
+    }
+  } catch {
+    Add-Result -Name "引擎副本一致性" -Status FAIL -Detail "异常: $($_.Exception.Message)"
+  }
 } finally {
   Pop-Location
 }
@@ -159,7 +172,7 @@ Write-Output "------------------------------------------------------------"
 $i = 0
 foreach ($r in $results) {
   $i++
-  Write-Output ("[{0}/5] {1} [{2}]" -f $i, $r.Name, $r.Status)
+  Write-Output ("[{0}] {1} [{2}]" -f $i, $r.Name, $r.Status)
   if ($r.Detail) { Write-Output ("       " + $r.Detail) }
 }
 Write-Output "------------------------------------------------------------"

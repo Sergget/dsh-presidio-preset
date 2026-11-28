@@ -3,7 +3,14 @@
 > **合并说明（2026-11-20）**：本文档合并自四份迁移期文档——`NODE-ENGINE-MIGRATION-PLAN.md`（方案）、`NODE-ENGINE-API-CONTRACT.md`（接口契约）、`FINAL-MIGRATION-REPORT.md`（最终报告）、`CODE-REVIEW-REPORT.md`（审查与处置）。四份原件已移入 [archive/](archive/)，内容以本文为准。方案期文档中的计划口吻（"实施顺序"、"验收标准"）已改写为现状描述。
 
 **状态**：✅ 已全部实施并验收通过。分支 `refactor/node-pii-engine`。
-**一句话**：`presidio_pii` Python 引擎已完整迁移为 `node_pii/` 下 8 个零依赖 ESM 模块，guard 插件不再 spawn Python，仅 dsh + Node 宿主机可离线安装。
+**一句话**：`presidio_pii` Python 引擎已完整迁移为 8 个零依赖 ESM 模块，guard 插件不再 spawn Python，仅 dsh + Node 宿主机可离线安装。
+
+> **2026-11-27 位置变更（M0 抽包）**：引擎实现已从 `node_pii/` 迁到
+> **`packages/core/src/`**（包名 `@dsh-pii/core`），词表与规则库迁到
+> `packages/core/assets/` 与 `packages/core/rule_libraries/`。
+> 顶层 `node_pii/` 现为 `export *` 薄壳；插件内嵌的 `node_pii/` 副本保留为
+> 自包含实现（装到外部后无法访问 `packages/core/`）。下文出现的路径若指实现，
+> 请按此换算。
 
 ---
 

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 const repoDir = path.resolve('.');
-const rules = new CustomRuleSet({ paths: [path.join(repoDir, 'rule_libraries/extended-fields.json')] });
+const rules = new CustomRuleSet({ paths: [path.join(repoDir, 'packages', 'core', 'rule_libraries/extended-fields.json')] });
 const engine = new Engine({ repoDir, customRules: rules, dbPath: ':memory:' });
 
 const positives = [

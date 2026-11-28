@@ -16,12 +16,20 @@ export function resolveDshHomeDir() {
   return fromEnv ? resolve(fromEnv) : join(homedir(), '.dsh');
 }
 
+// 引擎存在性标记：先认插件内嵌的 node_pii/（自包含安装形态），
+// 再认仓库检出的 packages/core/（抽包后的新布局）。
+// 保留 node_pii 判断是为了兼容尚未重建的旧安装位。
+function hasEngineAt(root) {
+  return existsSync(join(root, 'node_pii', 'server.mjs'))
+    || existsSync(join(root, 'packages', 'core', 'src', 'server.mjs'));
+}
+
 export function resolvePkgRoot() {
-  if (existsSync(join(PKG_ROOT, 'node_pii', 'server.mjs'))) {
+  if (hasEngineAt(PKG_ROOT)) {
     return PKG_ROOT;
   }
   const legacyRepo = resolve(PKG_ROOT, '..', '..');
-  if (existsSync(join(legacyRepo, 'node_pii', 'server.mjs'))) {
+  if (hasEngineAt(legacyRepo)) {
     return legacyRepo;
   }
   return PKG_ROOT;
@@ -29,7 +37,7 @@ export function resolvePkgRoot() {
 
 function detectRepoCheckoutRoot() {
   const candidate = resolve(PKG_ROOT, '..', '..');
-  const hasRepoMarkers = existsSync(join(candidate, 'node_pii', 'server.mjs'))
+  const hasRepoMarkers = hasEngineAt(candidate)
     && (existsSync(join(candidate, '.pii_presidio_store'))
       || existsSync(join(candidate, '.agent-presets', 'presidio-pii', 'preset.json')));
   return hasRepoMarkers ? candidate : '';
@@ -92,8 +100,12 @@ export function resolveDataPaths(rawConfig = {}) {
   const logFile = pickStr(cfg.logFile) || pickStr(process.env.PII_DSH_LOG_PATH) || join(dataDir, 'hook_log.jsonl');
 
   const pkgRoot = resolvePkgRoot();
-  const serverFile = join(pkgRoot, 'node_pii', 'server.mjs');
-  const hooksFile = join(pkgRoot, 'node_pii', 'hooks.mjs');
+  // 引擎入口：优先插件内嵌的 node_pii/（自包含），否则用仓库检出的 packages/core/src/。
+  const localNodePii = join(pkgRoot, 'node_pii');
+  const coreSrc = join(pkgRoot, 'packages', 'core', 'src');
+  const engineDir = existsSync(join(localNodePii, 'server.mjs')) ? localNodePii : coreSrc;
+  const serverFile = join(engineDir, 'server.mjs');
+  const hooksFile = join(engineDir, 'hooks.mjs');
 
   return {
     mode,

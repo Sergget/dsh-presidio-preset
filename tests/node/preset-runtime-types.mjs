@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PRESET = path.join(REPO, '.agent-presets', 'presidio-pii', 'preset.json');
-const EXTENDED = path.join(REPO, 'rule_libraries', 'extended-fields.json');
+const EXTENDED = path.join(REPO, 'packages', 'core', 'rule_libraries', 'extended-fields.json');
 
 let pass = 0;
 const failures = [];

@@ -120,45 +120,56 @@ zip 条目: [Content_Types].xml,word/document.xml
 
 ## 2. 包结构
 
-采用 npm workspaces，单仓库多包：
+单仓库多包。**M0 已完成**：`packages/core` 已建立并跑通全部 8 套测试。
 
 ```
 dsh-presidio-preset/
 ├── packages/
 │   ├── core/                  # @dsh-pii/core —— 引擎与文档层
 │   │   ├── src/
-│   │   │   ├── engine.mjs         # 现有 node_pii/engine.mjs 迁入
-│   │   │   ├── recognizers.mjs    # 现有（823 行）
+│   │   │   ├── index.mjs          # ← 公共出口（M0 已建）
+│   │   │   ├── engine.mjs         # 核心流水线
+│   │   │   ├── recognizers.mjs    # 中文识别器 + 词表加载
 │   │   │   ├── normalize.mjs
 │   │   │   ├── custom_rules.mjs
 │   │   │   ├── db.mjs
 │   │   │   ├── journal.mjs
-│   │   │   └── documents/         # ← 新增：文档层
+│   │   │   ├── hooks.mjs
+│   │   │   ├── server.mjs
+│   │   │   └── documents/         # ← M1/M2 新增：文档层
 │   │   │       ├── index.mjs          # 格式分发 + TextUnit 契约
 │   │   │       ├── text.mjs           # txt/md/csv/json/xml/html/eml/rtf
 │   │   │       ├── ooxml.mjs          # docx/xlsx/pptx（fflate + 原位替换）
 │   │   │       ├── biff.mjs           # xls（SheetJS）
 │   │   │       └── pdf.mjs            # pdf 只读
-│   │   ├── assets/            # 词表
-│   │   ├── rule_libraries/
+│   │   ├── assets/            # 词表（M0 已迁入）
+│   │   ├── rule_libraries/    # 内置规则库（M0 已迁入）
 │   │   └── package.json
 │   ├── cli/                   # @dsh-pii/cli —— 命令行
 │   │   ├── src/index.mjs
 │   │   └── package.json
-│   └── gui/                   # @dsh-pii/gui —— 桌面（未定栈，见 §6）
+│   └── gui/                   # @dsh-pii/gui —— Electron 桌面
 │       └── package.json
-├── plugins/dsh-presidio-pii/  # 现有 DSH 插件（依赖 core）
+├── node_pii/                  # 兼容薄壳：export * 转发到 packages/core/src/
+├── plugins/dsh-presidio-pii/  # DSH 插件（自包含，内嵌 node_pii/ 副本）
 ├── tests/
 └── docs/
 ```
 
-**迁移策略**：`node_pii/` 暂时保留为 re-export 壳，避免插件与测试一次性全改：
+**迁移策略（M0 已执行）**：`node_pii/` 保留为 re-export 壳，避免测试与插件路径一次性全改：
 
 ```js
 // node_pii/engine.mjs  →  export * from '../packages/core/src/engine.mjs'
+// node_pii/server.mjs  →  import '../packages/core/src/server.mjs'   （入口脚本，靠 import 副作用）
 ```
 
-全部测试转绿后再删除薄壳。
+**两个刻意的例外**：
+
+1. **`plugins/dsh-presidio-pii/node_pii/` 不做薄壳。** 插件装进 `<DSH_HOME>` 后无法访问
+   仓库的 `packages/core/`，必须自包含。它的副本与 core 实现保持一致（仅路径判定逻辑
+   不同），同步方式见 M0 验收。
+2. **顶层薄壳暂不删除。** 文档层还没写，现在就改全部调用方收益低；等 M3 CLI 建立时
+   一并切换，届时 CLI/GUI 直接引 `@dsh-pii/core`，薄壳只留测试兼容用。
 
 ---
 
@@ -338,14 +349,14 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 
 | 阶段 | 内容 | 验收 | 预估 |
 |---|---|---|---|
-| **M0** 抽包 | `packages/core` 建起来，`node_pii/` 改薄壳 | 8 套测试全绿，golden 57/57 不变 | 1 天 |
+| **M0** 抽包 ✅ 已完成（2026-11-27） | `packages/core` 建立，词表与规则库迁入，`node_pii/` 改薄壳 | 8 套测试全绿，golden 57/57 不变 | 1 天 |
 | **M1** 文档层-核心 | TextUnit 契约 + 纯文本族 + docx/xlsx/pptx（fflate 原位替换） | 四格式 redact→restore 往返无损，含中文/空格/深层路径 | 4 天 |
 | **M2** 文档层-旧格式 | xls（SheetJS CDN）+ pdf 只读 + .doc 只读（D1） | xls 往返；pdf/doc 输出命中报告 | 2 天 |
 | **M3** CLI | 命令面 + Windows 分发 + CSV 导出 | Windows 上 10 文件批量、往返无损；`npm i -g` 与 SEA 两种安装均可跑 | 2 天 |
 | **M4** GUI | Electron 脱敏页/还原页 | 拖入 xlsx → 点一下 → 生成 -redacted；打包后干净 Windows 可跑 | 5 天 |
 | **M5** 收口 | 文档、发布说明、SECURITY-NOTES 更新 | 门禁全绿 | 1 天 |
 
-合计约 **15 个工作日**。
+合计约 **15 个工作日**（M0 已用 1 天，剩余 14 天）。
 
 **依赖顺序**：M0 → M1/M2 可并行 → M3/M4 可并行。
 

@@ -4,7 +4,7 @@
 
 面向 DeepSeek Harness (DSH) 的本地化、轻量、可逆 PII（个人可识别信息）脱敏与还原中间件。借鉴 Microsoft Presidio 的模块化架构，全程离线运行于 CPU，不依赖任何重型 ML 组件（无需 spaCy/PyTorch，也不依赖 Python），依靠优化的正则表达式、校验位算法与词典查表完成识别。
 
-运行时全部是零依赖 ESM：`node_pii/` 下 8 个模块 + `plugins/dsh-presidio-pii/` 统一插件包，只需 Node ≥22.5（用到内置 `node:sqlite`）与 DSH 本体。
+运行时全部是零依赖 ESM：`packages/core/`（`@dsh-pii/core`）下 8 个引擎模块、词表与规则库，加上 `plugins/dsh-presidio-pii/` 统一插件包。只需 Node ≥22.5（用到内置 `node:sqlite`）与 DSH 本体。
 
 ## 特性
 
@@ -127,17 +127,20 @@ node tools/check_phase1_gates.mjs
 
 ## 架构
 
-- **`node_pii/`**：PII 引擎，8 个零依赖 ESM 模块。
-  - `engine.mjs`：核心脱敏与还原流水线 + 优先级重叠消解。
-  - `recognizers.mjs`：中文 PII 识别器 + 词表加载（`assets/`）。
-  - `db.mjs`：SQLite 会话映射存储（`node:sqlite`，复用既有 schema）。
-  - `hooks.mjs`：会话映射、HMAC 日志指纹与配置加载。
-  - `custom_rules.mjs`：JSON 正则规则加载与热更新。
-  - `normalize.mjs`：NFKC 归一化与数字内插值折叠。
-  - `journal.mjs`：JSONL 审计日志（只存元数据，不含原文）。
-  - `server.mjs`：stdio JSON 行协议常驻服务（`redact` / `restore`）。
-- **`assets/`**：词表（`surnames.txt`、`admin_areas.txt`、`titles.txt`），顶层与插件内各一份、逐字节一致。
-- **`rule_libraries/`**：内置 JSON 规则库，与用户规则一并加载。
+- **`packages/core/`（`@dsh-pii/core`）**：引擎核心，三端共用。
+  - `src/engine.mjs`：核心脱敏与还原流水线 + 优先级重叠消解。
+  - `src/recognizers.mjs`：中文 PII 识别器 + 词表加载（`assets/`）。
+  - `src/db.mjs`：SQLite 会话映射存储（`node:sqlite`，复用既有 schema）。
+  - `src/hooks.mjs`：会话映射、HMAC 日志指纹与配置加载。
+  - `src/custom_rules.mjs`：JSON 正则规则加载与热更新。
+  - `src/normalize.mjs`：NFKC 归一化与数字内插值折叠。
+  - `src/journal.mjs`：JSONL 审计日志（只存元数据，不含原文）。
+  - `src/server.mjs`：stdio JSON 行协议常驻服务（`redact` / `restore`）。
+  - `assets/`：词表（`surnames.txt`、`admin_areas.txt`、`titles.txt`）。
+  - `rule_libraries/`：内置 JSON 规则库，与用户规则一并加载。
+- **`node_pii/`**：兼容薄壳，`export *` 转发到 `packages/core/src/`。保留是为了让既有
+  测试与插件路径继续可用；新代码应直接引 `@dsh-pii/core`。
+- **`docs/PLAN-productization.md`**：产品化总计划（CLI / GUI / DSH 三端 + 文档层）。
 - **`docs/NODE-ENGINE.md`**：Node 引擎权威文档（接口契约、决策与验收）。
 - **`docs/NER_ENGINE_PLAN.md`**：识别引擎升级调研（ONNX + 中文 BERT/CLUENER），未实施。
 - **`docs/RESEARCH-pii-protection.md`**：研究总纲（未实施）——识别层规则库化 × 通道层极简工具面。
@@ -149,10 +152,12 @@ node tools/check_phase1_gates.mjs
     仅供历史追溯与旧版 harness 参考。dsh 0.2.x 不读取 `agent.cordis.yml`。**不要
     把它当作配置来源**——改了不会生效，这是一个已知的维护陷阱。
   - `preset.json`：数据目录里的活配置源。`entity_types`、`config.whitelist_path`、
-    `config.custom_rules_path` 由 `node_pii/hooks.mjs` 读取，设置页会写它。
+    `config.custom_rules_path` 由 `packages/core/src/hooks.mjs` 读取，设置页会写它。
 - **`plugins/dsh-presidio-pii/`**：统一插件包（Host + Client）。含 guard（`tools/post-execute`
   拦截）、四件套安全文件工具（`lib/fs.mjs`）、屏蔽词与防护配置的设置页 UI/API、内嵌
-  `node_pii/` 引擎副本与 `assets/` 词表。仓库内副本与 DSH 安装位必须逐字节一致，改完需完全重启 DSH。
+  `node_pii/` 引擎副本与 `assets/` 词表。**插件必须自包含**（装到 `<DSH_HOME>` 后
+  无法访问仓库的 `packages/core/`），因此内嵌副本不能改成薄壳。仓库内副本与 DSH
+  安装位必须逐字节一致，改完需完全重启 DSH。
 
 ## 发布与门禁
 

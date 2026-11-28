@@ -4,7 +4,7 @@
 
 A local, lightweight, reversible PII (Personally Identifiable Information) de-identification and restoration middleware designed for DeepSeek Harness (DSH). Inspired by Microsoft Presidio's modular architecture, this tool runs entirely offline on CPU with zero heavy ML dependencies (no spaCy/PyTorch, and no Python at all), using optimized regular expressions, checksum validations, and dictionary lookups.
 
-The whole runtime is dependency-free ESM: eight modules under `node_pii/` plus the unified `plugins/dsh-presidio-pii/` bundle. All it needs is Node ≥22.5 (for the built-in `node:sqlite`) and DSH itself.
+The whole runtime is dependency-free ESM: eight engine modules plus wordlists and rule libraries under `packages/core/` (`@dsh-pii/core`), and the unified `plugins/dsh-presidio-pii/` bundle. All it needs is Node ≥22.5 (for the built-in `node:sqlite`) and DSH itself.
 
 ## Features
 
@@ -132,17 +132,20 @@ for the complete field reference and the agent rule-authoring workflow.
 
 ## Architecture
 
-- **`node_pii/`**: the PII engine, eight dependency-free ESM modules.
-  - `engine.mjs`: core redact/restore pipeline plus priority-based overlap resolution.
-  - `recognizers.mjs`: Chinese PII recognizers plus wordlist loading (`assets/`).
-  - `db.mjs`: SQLite session mapping store (`node:sqlite`, reusing the existing schema).
-  - `hooks.mjs`: session mapping, HMAC log fingerprints, and config loading.
-  - `custom_rules.mjs`: JSON regex rule loading and hot reload.
-  - `normalize.mjs`: NFKC normalization and in-number separator folding.
-  - `journal.mjs`: JSONL audit log (metadata only, no original text).
-  - `server.mjs`: stdio JSON-line protocol service (`redact` / `restore`).
-- **`assets/`**: wordlists (`surnames.txt`, `admin_areas.txt`, `titles.txt`), byte-identical at the top level and inside the plugin.
-- **`rule_libraries/`**: built-in JSON rule libraries, loaded alongside user rules.
+- **`packages/core/` (`@dsh-pii/core`)**: the engine core, shared by all three frontends.
+  - `src/engine.mjs`: core redact/restore pipeline plus priority-based overlap resolution.
+  - `src/recognizers.mjs`: Chinese PII recognizers plus wordlist loading (`assets/`).
+  - `src/db.mjs`: SQLite session mapping store (`node:sqlite`, reusing the existing schema).
+  - `src/hooks.mjs`: session mapping, HMAC log fingerprints, and config loading.
+  - `src/custom_rules.mjs`: JSON regex rule loading and hot reload.
+  - `src/normalize.mjs`: NFKC normalization and in-number separator folding.
+  - `src/journal.mjs`: JSONL audit log (metadata only, no original text).
+  - `src/server.mjs`: stdio JSON-line protocol service (`redact` / `restore`).
+  - `assets/`: wordlists (`surnames.txt`, `admin_areas.txt`, `titles.txt`).
+  - `rule_libraries/`: built-in JSON rule libraries, loaded alongside user rules.
+- **`node_pii/`**: compatibility shims, `export *` re-exporting from `packages/core/src/`.
+  Kept so existing tests and plugin paths keep working; new code should import `@dsh-pii/core`.
+- **`docs/PLAN-productization.md`**: productization plan (CLI / GUI / DSH + document layer).
 - **`docs/NODE-ENGINE.md`**: authoritative Node engine documentation (contract, decisions, acceptance).
 - **`docs/NER_ENGINE_PLAN.md`**: recognizer upgrade research (ONNX + Chinese BERT/CLUENER), not implemented.
 - **`docs/RESEARCH-pii-protection.md`**: research overview (not implemented) — rule-library recognition layer × minimal tool surface.
@@ -155,11 +158,13 @@ for the complete field reference and the agent rule-authoring workflow.
     for historical reference and older harnesses. dsh 0.2.x does not read `agent.cordis.yml`.
     **Do not treat it as a config source** — edits there have no effect, a known maintenance trap.
   - `preset.json`: the live config source in the data directory. `entity_types`,
-    `config.whitelist_path`, and `config.custom_rules_path` are read by `node_pii/hooks.mjs`,
+    `config.whitelist_path`, and `config.custom_rules_path` are read by `packages/core/src/hooks.mjs`,
     and the settings page writes it.
 - **`plugins/dsh-presidio-pii/`**: the unified plugin bundle (Host + Client). Contains the guard
   (`tools/post-execute` interception), the four safe file tools (`lib/fs.mjs`), the blocklist and
   guard-config settings UI/API, and embedded copies of `node_pii/` and the `assets/` wordlists.
+  **The plugin must be self-contained** (once installed into `<DSH_HOME>` it cannot reach the
+  repo's `packages/core/`), so the embedded copies cannot be turned into shims.
   The in-repo copy and the DSH install location must be byte-identical; restart DSH fully after edits.
 
 ## Release & Gates

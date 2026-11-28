@@ -47,6 +47,20 @@ pwsh -NoProfile -File tools/check_paths.ps1 -Repo .
 node tools/test-pii-guard.mjs   # exit 0 = PASS
 ```
 
+## 5.1 引擎副本一致性 — `check-engine-sync.mjs`
+
+插件必须自包含（装进 `<DSH_HOME>` 后访问不到仓库的 `packages/core/`），
+因此 `plugins/dsh-presidio-pii/node_pii/` 是一份真实实现而非薄壳。
+本工具校验它与 `packages/core/src/` 逐字节一致：
+
+```powershell
+node tools/check-engine-sync.mjs         # ENGINE_SYNC_PASS，exit 0
+node tools/check-engine-sync.mjs --fix   # 用 core 覆盖插件副本
+```
+
+`hooks.mjs`（路径推断必须按各自布局）与 `index.mjs`（core 公共出口，插件不用）不参与比对。
+**改引擎的正确姿势**：只改 `packages/core/src/`，然后 `--fix` 同步到插件。
+
 ## 6. 回归测试套件
 
 位于 `tests/node/` 与 `tests/js/`，直接 `node <file>` 运行：
@@ -62,6 +76,9 @@ node tools/test-pii-guard.mjs   # exit 0 = PASS
 | `tests/js/plugin_unified.mjs` | 统一插件集成（40 项） |
 | `tests/js/plugin_display.mjs` | 显示侧还原（方案 B） |
 | `tests/js/plugin_jobs.mjs` | 后台任务 / shell 守卫 |
+
+引擎实现位于 `packages/core/src/`（`@dsh-pii/core`），顶层 `node_pii/` 是转发薄壳。
+改引擎时只改 core，再用 `node tools/check-engine-sync.mjs --fix` 同步插件内嵌副本。
 
 `plugin_display.mjs`、`plugin_jobs.mjs` 需要传入 guard 路径，`plugin_terms.mjs` 需要
 传入 terms 路径：
