@@ -32,6 +32,9 @@ import { extractTextUnits, writeTextUnits } from './text.mjs';
 import {
   extractDocx, writeDocx, extractXlsx, writeXlsx, extractPptx, writePptx,
 } from './ooxml.mjs';
+import { extractReadOnly, READ_ONLY_NOTES } from './readonly.mjs';
+
+export { READ_ONLY_NOTES };
 
 // 可回写的纯文本族 → 提取器
 const HANDLERS = {
@@ -86,11 +89,19 @@ export function isWritable(filePath) {
 export async function extractUnits(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   const handler = HANDLERS[ext];
-  if (!handler) {
-    const supported = [...WRITABLE_EXTS, ...READ_ONLY_EXTS].sort().join(', ');
-    throw new Error(`不支持的文档格式 ${ext || '(无扩展名)'}；支持: ${supported}`);
+  if (handler) {
+    return { units: await handler(filePath), writable: true, format: ext.slice(1), note: null };
   }
-  return { units: await handler(filePath), writable: true, format: ext.slice(1) };
+  if (READ_ONLY_EXTS.includes(ext)) {
+    return {
+      units: await extractReadOnly(filePath),
+      writable: false,
+      format: ext.slice(1),
+      note: READ_ONLY_NOTES[ext],
+    };
+  }
+  const supported = [...WRITABLE_EXTS, ...READ_ONLY_EXTS].sort().join(', ');
+  throw new Error(`不支持的文档格式 ${ext || '(无扩展名)'}；支持: ${supported}`);
 }
 
 /**
