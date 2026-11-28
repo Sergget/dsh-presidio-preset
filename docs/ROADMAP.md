@@ -2,6 +2,10 @@
 
 记录已定方向与待办事项，避免决策丢失。
 
+> **2026-11-27 修订**：产品化主线（核心引擎抽包 + CLI/GUI/DSH 三端 + 文档层）
+> 见 [PLAN-productization.md](PLAN-productization.md)。本文保留识别层/NER 的
+> 纵向路线，与产品化计划并行。
+
 > **⚠️ 2026-11-27 修订（Python 引擎退役）**：本文件中涉及 `presidio_pii/`、CLI 子命令、
 > `pyproject.toml` optional 依赖与 `tools/*.py` 评估脚本的内容均已失效——这些能力随提交
 > `9df5a8d` 全部删除。NER 路线调研已迁移到 [NER_ENGINE_PLAN.md](NER_ENGINE_PLAN.md)
