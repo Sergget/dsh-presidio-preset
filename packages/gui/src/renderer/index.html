@@ -31,6 +31,10 @@
       <button id="change-out-redact" class="link">更改</button>
       <button id="clear-out-redact" class="link">恢复默认</button>
     </div>
+    <label class="optcheck">
+      <input type="checkbox" id="overwrite-redact">
+      <span>覆盖写回原文件（<strong>不可撤销</strong>，不产生副本）</span>
+    </label>
     <button id="start-redact" class="primary" disabled>开始脱敏</button>
   </section>
 
@@ -47,6 +51,10 @@
       <button id="change-out-restore" class="link">更改</button>
       <button id="clear-out-restore" class="link">恢复默认</button>
     </div>
+    <label class="optcheck">
+      <input type="checkbox" id="overwrite-restore">
+      <span>覆盖写回原文件（<strong>不可撤销</strong>，不产生副本）</span>
+    </label>
     <p class="warn">映射文件是还原的钥匙，请单独保管，<strong>不要</strong>和脱敏文件一起发给别人。</p>
     <button id="start-restore" class="primary" disabled>开始还原</button>
   </section>

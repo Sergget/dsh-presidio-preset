@@ -80,18 +80,36 @@ pwsh -NoProfile -File tools/verify_install.ps1 -Repo . -DshHome $env:DSH_HOME
 npm install
 npm link packages/cli     # 之后可直接用 pii 命令
 
-# 脱敏：产物落到源文件旁 <名>-redacted/<原文件名>
+# 默认：产物落到源文件旁 <名>-redacted/<原文件名>
 pii redact 工资表.xlsx 简历.docx
 
-# 批量：整个目录递归处理
+# 批量：目录递归处理，输入可以是目录，也可以是多个文件
+pii redact ./待发文件
+pii redact a.docx b.xlsx c.txt
+
+# 单独输出：全部写入指定目录（保留相对结构，文件名加 -redacted 后缀）
 pii redact ./待发文件 -o ./输出
+
+# 覆盖写回：直接改写原文件，不产生副本（需 --force 确认，不可撤销）
+pii redact 工资表.xlsx --overwrite --force
 
 # 还原：需要同目录的 .mapping.csv
 pii restore ./输出/工资表-redacted.xlsx
 
-# 只检测不落盘（对 pdf/doc/xls 等只读格式尤其适用）
+# 只检测不落盘（对 pdf/doc 等只读格式尤其适用）
 pii scan 合同.pdf
 ```
+
+**三种输出模式**：
+
+| 模式 | 命令 | 产物位置 |
+|---|---|---|
+| 默认（副本） | `pii redact a.txt` | `a-redacted/a.txt` |
+| 单独输出 | `pii redact a.txt -o ./out` | `./out/a-redacted.txt` |
+| 覆盖写回 | `pii redact a.txt --overwrite --force` | 直接改写 `a.txt` |
+
+覆盖写回是**先写临时文件再原子 rename**，中途失败不会留下半截损坏的原文件；
+但**不可撤销**，执行前请自行备份。它与 `-o` 互斥。
 
 **映射文件是还原钥匙**：`redact` 会在产物旁生成 `<产物>.mapping.csv`，
 内含明文原文，等同钥匙。**对外只发脱敏产物，切勿把 mapping.csv 一起发出去。**

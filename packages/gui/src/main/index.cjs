@@ -5,13 +5,16 @@
 //   2. 平台能力全部复用 @dsh-pii/core 与自身文档层，不重复实现识别或解析
 //   3. 只读格式（.pdf/.doc/.xls）在 UI 上标注「仅检测」，不承诺回写
 //   4. 预览只下发掩码值，完整 PII 绝不出现在界面上
+//
+// 为什么用 CommonJS：本机环境只能用 Electron 22（新版 Chromium 在此
+// Windows 11 IoT LTSC 上初始化即段错误，见 LAUNCH-NOTES.md），
+// 而 Electron 22 不支持 ESM 主进程。渲染层仍是 ESM，不受影响。
 
-import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
-import path from 'node:path';
-import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+const HERE = __dirname;
 const ROOT = path.resolve(HERE, '..', '..');
 
 let mainWindow = null;
@@ -96,8 +99,8 @@ ipcMain.handle('shell:openPath', async (_evt, target) => {
  * @param {{files: string[], outDir: string|null, whitelist: string[]}} payload
  */
 ipcMain.handle('task:start', async (evt, mode, payload) => {
-  const { Worker } = await import('node:worker_threads');
-  const workerPath = path.join(HERE, 'worker.mjs');
+  const { Worker } = require('node:worker_threads');
+  const workerPath = path.join(HERE, 'worker.cjs');
   const worker = new Worker(workerPath, {
     workerData: { mode, ...payload },
   });

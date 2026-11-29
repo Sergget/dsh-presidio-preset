@@ -2,18 +2,17 @@
   "name": "@dsh-pii/gui",
   "version": "0.1.0",
   "description": "Windows desktop PII redaction/restoration tool (Electron).",
-  "type": "module",
   "private": true,
-  "main": "./src/main/index.mjs",
+  "main": "./src/main/index.cjs",
   "scripts": {
-    "start": "electron --no-sandbox --disable-gpu --disable-gpu-compositing --disable-gpu-sandbox --in-process-gpu --disable-software-rasterizer .",
+    "start": "electron --no-sandbox --disable-gpu --user-data-dir=../../.pii_presidio_store/electron-gui .",
     "start:plain": "electron ."
   },
   "dependencies": {
     "@dsh-pii/core": "*"
   },
   "devDependencies": {
-    "electron": "^45.5.0"
+    "electron": "^22.3.27"
   },
   "engines": {
     "node": ">=22.5"

@@ -175,6 +175,56 @@ try {
   check('批量产出 5 个文件', produced.length === 5, `got=${produced.length}`);
   check('每个文件都有映射', produced.every((f) => fs.existsSync(path.join(outDir, `${f}.mapping.csv`))));
 
+  // ── 5b. 三种输出模式 ───────────────────────────────────────────────────
+  console.log('\n[输出模式]');
+  const modeDir = path.join(tmp, 'modes');
+  fs.mkdirSync(modeDir, { recursive: true });
+
+  // 默认 sibling
+  const m1 = path.join(modeDir, 'sib.txt');
+  fs.writeFileSync(m1, '姓名 张伟 电话 13800138000\n', 'utf8');
+  const rm1 = run(['redact', m1]);
+  check('sibling 退出码 0', rm1.code === 0, rm1.stderr);
+  check('sibling 产物在 <名>-redacted/',
+    fs.existsSync(path.join(modeDir, 'sib-redacted', 'sib.txt')));
+  check('sibling 原文件未变', fs.readFileSync(m1, 'utf8').includes('张伟'));
+
+  // -o 指定目录
+  const m2 = path.join(modeDir, 'out.txt');
+  fs.writeFileSync(m2, '姓名 李四 电话 13900139000\n', 'utf8');
+  const outTarget = path.join(tmp, 'chosen-out');
+  const rm2 = run(['redact', m2, '-o', outTarget]);
+  check('-o 退出码 0', rm2.code === 0, rm2.stderr);
+  check('-o 产物落在指定目录', fs.existsSync(path.join(outTarget, 'out-redacted.txt')));
+  check('-o 原文件未变', fs.readFileSync(m2, 'utf8').includes('李四'));
+
+  // --overwrite 无 --force 应拒绝
+  const m3 = path.join(modeDir, 'ovr.txt');
+  fs.writeFileSync(m3, '姓名 王建国 电话 13700137000\n', 'utf8');
+  const rm3 = run(['redact', m3, '--overwrite']);
+  check('--overwrite 缺 --force 返回 2', rm3.code === 2, `code=${rm3.code}`);
+  check('--overwrite 缺 --force 时原文件未变', fs.readFileSync(m3, 'utf8').includes('王建国'));
+  check('拒绝提示列出将被覆盖的文件', /将被覆盖的文件/.test(rm3.stderr), rm3.stderr);
+
+  // --overwrite --force 实际覆盖
+  const rm4 = run(['redact', m3, '--overwrite', '--force']);
+  check('--overwrite --force 退出码 0', rm4.code === 0, rm4.stderr);
+  const ovr = fs.readFileSync(m3, 'utf8');
+  check('原文件已被脱敏', !ovr.includes('王建国') && ovr.includes('⟦PII:'), ovr);
+  check('不产生 -redacted 目录', !fs.existsSync(path.join(modeDir, 'ovr-redacted')));
+  check('映射落在原文件旁', fs.existsSync(`${m3}.mapping.csv`));
+
+  // 覆盖后能还原
+  const rm5 = run(['restore', m3, '--overwrite', '--force']);
+  check('覆盖模式还原退出码 0', rm5.code === 0, rm5.stderr);
+  check('还原后回到原文',
+    fs.readFileSync(m3, 'utf8').includes('王建国') && fs.readFileSync(m3, 'utf8').includes('13700137000'));
+
+  // --overwrite 与 -o 互斥
+  const rm6 = run(['redact', m3, '--overwrite', '-o', outTarget, '--force']);
+  check('--overwrite 与 -o 互斥返回 2', rm6.code === 2, `code=${rm6.code}`);
+  check('互斥提示明确', /互斥/.test(rm6.stderr), rm6.stderr);
+
   // ── 6. 退出码语义 ───────────────────────────────────────────────────────
   console.log('\n[退出码]');
   check('无参数返回 0（打印用法）', run([]).code === 0);

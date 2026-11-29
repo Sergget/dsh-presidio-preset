@@ -83,8 +83,15 @@ npm link packages/cli     # the `pii` command becomes available
 # Redact: output lands next to the source as <name>-redacted/<original name>
 pii redact payroll.xlsx resume.docx
 
-# Batch: recurse an entire directory
+# Batch: recurse a directory, or list several files
+pii redact ./to-send
+pii redact a.docx b.xlsx c.txt
+
+# Write everything into one directory (keeps relative structure, -redacted suffix)
 pii redact ./to-send -o ./out
+
+# Overwrite in place: no copy produced (requires --force, irreversible)
+pii redact payroll.xlsx --overwrite --force
 
 # Restore: requires the .mapping.csv next to the redacted file
 pii restore ./out/payroll-redacted.xlsx
@@ -92,6 +99,18 @@ pii restore ./out/payroll-redacted.xlsx
 # Detect only, write nothing (handy for read-only formats)
 pii scan contract.pdf
 ```
+
+**Three output modes**:
+
+| Mode | Command | Output location |
+|---|---|---|
+| Default (copy) | `pii redact a.txt` | `a-redacted/a.txt` |
+| Separate dir | `pii redact a.txt -o ./out` | `./out/a-redacted.txt` |
+| Overwrite | `pii redact a.txt --overwrite --force` | rewrites `a.txt` in place |
+
+Overwrite writes to a temp file and atomically renames, so a mid-way failure never
+leaves a half-written original; but it is **irreversible** — back up first. It is
+mutually exclusive with `-o`.
 
 **The mapping file is the key**: `redact` writes `<output>.mapping.csv` next to the
 redacted file. It contains the original plaintext and is equivalent to a decryption key.

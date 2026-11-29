@@ -169,3 +169,26 @@ button.link {
   font-family: Consolas, monospace;
   font-size: 12px;
 }
+/* 覆盖写回选项 */
+.optcheck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+.optcheck input { margin: 0; cursor: pointer; }
+.optcheck strong { color: var(--warn); }
+.optcheck.checked {
+  border-color: var(--warn);
+  background: #fef2f2;
+}
+
+/* 覆盖模式生效时，输出目录行置灰 */
+.outdir.disabled { opacity: .4; pointer-events: none; }

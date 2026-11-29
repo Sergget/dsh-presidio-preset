@@ -176,13 +176,40 @@ function showSummary(sum) {
   $('bar-fill').style.width = '100%';
 }
 
+// 覆盖写回：勾选后禁用输出目录（两者互斥）。
+// 这是不可撤销操作，启动前再弹一次确认。
+for (const mode of ['redact', 'restore']) {
+  const cb = $(`overwrite-${mode}`);
+  cb.addEventListener('change', () => {
+    const on = cb.checked;
+    cb.closest('.optcheck').classList.toggle('checked', on);
+    // 互斥：勾选覆盖时，输出目录行置灰
+    const outRow = $(`out-${mode}`);
+    outRow.classList.toggle('disabled', on);
+  });
+}
+
 for (const mode of ['redact', 'restore']) {
   $(`start-${mode}`).addEventListener('click', async () => {
+    const overwrite = $(`overwrite-${mode}`).checked;
+
+    if (overwrite) {
+      const n = state.files[mode].length;
+      const verb = mode === 'redact' ? '脱敏' : '还原';
+      const ok = window.confirm(
+        `确定要直接覆盖写回原文件吗？\n\n`
+        + `将对 ${n} 个输入执行${verb}，原内容会被替换且无法撤销。\n`
+        + `建议先自行备份。`,
+      );
+      if (!ok) return;
+    }
+
     collected = [];
     resetUI(mode);
     await window.api.startTask(mode, {
       files: state.files[mode],
-      outDir: state.outDir[mode],
+      outDir: overwrite ? null : state.outDir[mode],
+      overwrite,
       whitelist: [],
     });
   });

@@ -30,7 +30,7 @@
   },
   "devDependencies": {
     "@huggingface/transformers": "^4.3.2",
-    "electron": "^45.5.0",
+    "electron": "^22.3.27",
     "onnxruntime-node": "^1.31.1"
   }
 }

@@ -22,14 +22,25 @@ import {
 const EXIT = { OK: 0, FAIL: 1, USAGE: 2, UNSUPPORTED: 3 };
 
 const USAGE_TEXT = `用法:
-  pii redact  <文件|目录>... [-o 输出目录] [--whitelist 文件] [--rules 文件] [--report JSON]
-  pii restore <文件|目录>... [-o 输出目录] [--report JSON]
-  pii scan    <文件|目录>... [--report JSON]      只检测不落盘
+  pii redact  <文件|目录>... [选项]
+  pii restore <文件|目录>... [选项]
+  pii scan    <文件|目录>... [选项]      只检测不落盘
+
+选项:
+  -o, --out <目录>   输出到指定目录（保留相对结构，文件名加 -redacted/-restored）
+  --overwrite        直接覆盖原文件（需配合 --force 确认；与 -o 互斥）
+  --force            确认执行覆盖写回
+  --whitelist <文件> 白名单（每行一个词，# 开头为注释）
+  --rules <文件>     JSON 正则规则文件
+  --report <文件>    处理报告（JSON）
+  -h, --help         显示本帮助
 
 说明:
-  - redact 输出到源文件旁 <名>-redacted/，restore 输出到 <名>-restored/
-  - 映射默认只在内存中；用 --mapping-csv 显式导出才落盘（含明文，慎用）
-  - 只读格式（.pdf/.doc/.xls）只做检测，不写回原格式
+  - 输入可以是单个文件、多个文件或目录（递归处理）
+  - 默认输出到源文件旁 <名>-redacted/ 或 <名>-restored/
+  - --overwrite 会原子替换原文件（先写临时文件再 rename），但不可撤销
+  - 映射文件含明文原文，等同还原钥匙，勿与产物一起外发
+  - 只读格式（.pdf/.doc）只做检测，不写回原格式
 `;
 
 /**
@@ -39,11 +50,16 @@ const USAGE_TEXT = `用法:
  */
 function parseArgs(argv) {
   const [cmd, ...rest] = argv;
-  const opts = { outDir: null, whitelist: null, rules: null, report: null, mappingCsv: false };
+  const opts = {
+    outDir: null, whitelist: null, rules: null, report: null,
+    mappingCsv: false, overwrite: false, force: false,
+  };
   const inputs = [];
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '-o' || a === '--out') { opts.outDir = rest[++i]; }
+    else if (a === '--overwrite') { opts.overwrite = true; }
+    else if (a === '--force') { opts.force = true; }
     else if (a === '--whitelist') { opts.whitelist = rest[++i]; }
     else if (a === '--rules') { opts.rules = rest[++i]; }
     else if (a === '--report') { opts.report = rest[++i]; }
@@ -51,6 +67,9 @@ function parseArgs(argv) {
     else if (a === '-h' || a === '--help') { opts.help = true; }
     else if (a.startsWith('-')) { throw new Error(`未知选项: ${a}`); }
     else inputs.push(a);
+  }
+  if (opts.overwrite && opts.outDir) {
+    throw new Error('--overwrite 与 -o 互斥：覆盖写回不产生副本，无法同时指定输出目录');
   }
   return { cmd, inputs, opts };
 }
@@ -153,6 +172,24 @@ async function processFile(file, mode, engine, sid, opts, baseDir) {
 
     // 输出目录用过去分词（-redacted / -restored），而不是命令名。
     const suffix = mode === 'redact' ? 'redacted' : 'restored';
+
+    // 覆盖写回：先写临时文件，成功后再原子替换原文件。
+    // 这样写入中途失败不会留下半截损坏的原文件。
+    if (opts.overwrite) {
+      const tmp = `${file}.pii-tmp`;
+      await writeUnits(file, tmp, unitMap);
+      fs.renameSync(tmp, file);          // 同目录 rename 在 Windows 上是原子的
+      res.output = file;
+      res.overwritten = true;
+      // 覆盖模式下原文件名不变，映射用标准命名 <原文件>.mapping.csv，
+      // 这样 restore 的 findMappingFor 能直接找到，无需特殊分支。
+      if (mode === 'redact' && mappingRows.length) {
+        res.mappingFile = writeMappingCsv(file, mappingRows);
+      }
+      res.ok = true;
+      return res;
+    }
+
     // 输出路径由 core 统一计算（含 restore 的 -redacted 剥离），两端口径一致。
     const outPath = outputPathFor(file, suffix, opts.outDir, baseDir);
     await writeUnits(file, outPath, unitMap);
@@ -209,10 +246,42 @@ async function main() {
     return EXIT.UNSUPPORTED;
   }
 
+  // 覆盖写回是不可逆操作：必须显式 --force，且逐文件确认在提示里列出。
+  if (opts.overwrite && !opts.force) {
+    process.stderr.write(
+      '错误: --overwrite 会直接改写原文件且不可撤销。\n'
+      + '      确认无误请加 --force。将被覆盖的文件：\n'
+      + files.map((f) => `        ${f}`).join('\n') + '\n',
+    );
+    return EXIT.USAGE;
+  }
+  if (opts.overwrite && cmd === 'scan') {
+    process.stderr.write('错误: scan 只检测不写盘，不能与 --overwrite 同用\n');
+    return EXIT.USAGE;
+  }
+
   const engine = makeEngine(opts);
   const sid = engine.registry.createSession();
-  const baseDir = inputs.length === 1 && fs.statSync(inputs[0]).isDirectory()
-    ? inputs[0] : process.cwd();
+
+  // baseDir 用于在 -o 输出目录下保留相对结构。
+  // 取「所有输入文件所在目录的公共祖先」——若用 process.cwd()，输入在别的
+  // 盘符/目录时 path.relative 会返回绝对路径，拼进 outDir 后变成非法路径。
+  const baseDir = (() => {
+    if (inputs.length === 1 && fs.statSync(inputs[0]).isDirectory()) {
+      return path.resolve(inputs[0]);
+    }
+    const dirs = files.map((f) => path.resolve(path.dirname(f)));
+    if (!dirs.length) return process.cwd();
+    let common = dirs[0];
+    for (const d of dirs.slice(1)) {
+      while (common && !d.startsWith(common + path.sep) && d !== common) {
+        const up = path.dirname(common);
+        if (up === common) break;
+        common = up;
+      }
+    }
+    return common || path.parse(dirs[0]).root;
+  })();
 
   const results = [];
   for (const f of files) {

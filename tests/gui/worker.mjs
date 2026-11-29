@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
-const WORKER = path.join(REPO, 'packages', 'gui', 'src', 'main', 'worker.mjs');
+const WORKER = path.join(REPO, 'packages', 'gui', 'src', 'main', 'worker.cjs');
 
 let pass = 0;
 const failures = [];
@@ -27,10 +27,10 @@ function check(name, cond, detail = '') {
  * 跑一次 worker 任务，收集全部消息。
  * @returns {Promise<{messages: object[], summary: object|null, code: number}>}
  */
-function runWorker(mode, files, outDir = null) {
+function runWorker(mode, files, outDir = null, overwrite = false) {
   return new Promise((resolve) => {
     const messages = [];
-    const w = new Worker(WORKER, { workerData: { mode, files, outDir, whitelist: [] } });
+    const w = new Worker(WORKER, { workerData: { mode, files, outDir, whitelist: [], overwrite } });
     w.on('message', (m) => messages.push(m));
     w.on('error', (e) => messages.push({ kind: 'error', message: e.message }));
     w.on('exit', (code) => {
@@ -158,6 +158,48 @@ try {
   check('不支持格式记为失败', r5.summary?.failed === 1, `failed=${r5.summary?.failed}`);
   check('错误信息含格式', /不支持/.test(JSON.stringify(r5.summary?.errors)),
     JSON.stringify(r5.summary?.errors));
+
+  // ── 7. 三种输出模式 ──────────────────────────────────────────────────────
+  console.log('\n[输出模式]');
+
+  // 7a. 默认 sibling：源文件旁 <名>-redacted/
+  const s1 = path.join(tmp, 'sib', 'x.txt');
+  fs.mkdirSync(path.dirname(s1), { recursive: true });
+  fs.writeFileSync(s1, '姓名 张伟 电话 13800138000\n', 'utf8');
+  await runWorker('redact', [s1]);
+  check('sibling: 产物在 <名>-redacted/ 下',
+    fs.existsSync(path.join(tmp, 'sib', 'x-redacted', 'x.txt')));
+  check('sibling: 原文件未变',
+    fs.readFileSync(s1, 'utf8').includes('张伟'));
+
+  // 7b. outDir：写入指定目录，文件名加后缀
+  const s2 = path.join(tmp, 'outmode', 'y.txt');
+  fs.mkdirSync(path.dirname(s2), { recursive: true });
+  fs.writeFileSync(s2, '姓名 李四 电话 13900139000\n', 'utf8');
+  const outTarget = path.join(tmp, 'outputs');
+  await runWorker('redact', [s2], outTarget);
+  check('outDir: 产物落在指定目录',
+    fs.existsSync(path.join(outTarget, 'y-redacted.txt')));
+  check('outDir: 原文件未变',
+    fs.readFileSync(s2, 'utf8').includes('李四'));
+
+  // 7c. overwrite：原地替换，不产生副本
+  const s3 = path.join(tmp, 'ovr', 'z.txt');
+  fs.mkdirSync(path.dirname(s3), { recursive: true });
+  fs.writeFileSync(s3, '姓名 王建国 电话 13700137000\n', 'utf8');
+  const r6 = await runWorker('redact', [s3], null, true);
+  check('overwrite: 执行成功', r6.summary?.ok === 1, JSON.stringify(r6.summary?.errors));
+  const after = fs.readFileSync(s3, 'utf8');
+  check('overwrite: 原文件已被脱敏', !after.includes('王五') && after.includes('⟦PII:'), after);
+  check('overwrite: 不产生 -redacted 目录', !fs.existsSync(path.join(tmp, 'ovr', 'z-redacted')));
+  check('overwrite: 映射落在原文件旁',
+    fs.existsSync(`${s3}.mapping.csv`));
+
+  // 7d. overwrite 后能还原
+  const r7 = await runWorker('restore', [s3], null, true);
+  check('overwrite: 还原成功', r7.summary?.ok === 1, JSON.stringify(r7.summary?.errors));
+  const back = fs.readFileSync(s3, 'utf8');
+  check('overwrite: 还原后逐字回到原文', back.includes('王建国') && back.includes('13700137000'), back);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
