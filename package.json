@@ -15,7 +15,8 @@
     "test:cli": "node tests/cli/integration.mjs",
     "test:gui": "node tests/gui/worker.mjs",
     "check:sync": "node tools/check-engine-sync.mjs",
-    "test": "npm run test:engine && npm run test:normalize && npm run test:doc && npm run test:cli && npm run test:gui && npm run test:plugin && npm run check:sync"
+    "test": "npm run test:engine && npm run test:normalize && npm run test:perf && npm run test:doc && npm run test:cli && npm run test:gui && npm run test:plugin && npm run check:sync",
+    "test:perf": "node tests/perf.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

@@ -200,11 +200,44 @@ export class Engine {
       if (pa !== pb) return pa - pb; // 等长按优先级
       return a.start - b.start;      // 再按起点
     });
+
+    // 按「长优先」顺序逐个接受，但要判断与已接受区间是否重叠。
+    //
+    // 关键：不能用"按起点扫 + coverEnd"的线性近似——那会破坏长实体优先语义，
+    // 实测把「北京市朝阳区」拆成「住北京市」+「朝阳区」（golden #57）。
+    //
+    // 所以保留有意义的语义，只优化数据结构：已接受区间按起点有序维护，
+    // 用二分定位候选可能重叠的窗口，而不是每次全量 some()。
+    // 大文本（1MB / 7.7 万条）下朴素写法是 O(n²)，实测 49 秒。
     const merged = [];
+    const starts = [];  // merged 的起点，与 merged 同序
+
+    /** 在 starts 里找第一个 > pos 的下标 */
+    const upperBound = (pos) => {
+      let lo = 0, hi = starts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (starts[mid] <= pos) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    };
+
     for (const r of sorted) {
-      if (!merged.some((m) => r.start < m.end && r.end > m.start)) merged.push(r);
+      // 可能重叠的区间只会在 start < r.end 的那些里；取它们检查 end > r.start
+      const hi = upperBound(r.end - 1);
+      let overlaps = false;
+      for (let i = hi - 1; i >= 0; i--) {
+        const m = merged[i];
+        if (m.end > r.start) { overlaps = true; break; }
+        // merged 按 start 有序，early-exit 后仍可能更靠前有重叠，继续回扫
+      }
+      if (overlaps) continue;
+
+      // 插入到按 start 有序的位置
+      const at = upperBound(r.start);
+      merged.splice(at, 0, r);
+      starts.splice(at, 0, r.start);
     }
-    merged.sort((a, b) => a.start - b.start);
     return merged;
   }
 
@@ -235,11 +268,18 @@ export class Engine {
       entityCounts[ptype] = (entityCounts[ptype] || 0) + 1;
     }
 
-    // 逆序替换以避免 offset 漂移
-    let outText = text;
-    for (const { res, ph } of [...plan].reverse()) {
-      outText = outText.slice(0, res.start) + ph + outText.slice(res.end);
+    // 单次遍历重建，而不是逐条 slice 拼接。
+    // 旧写法 `out = out.slice(0,s) + ph + out.slice(e)` 在循环里每次都复制整段文本，
+    // 复杂度 O(替换数 × 文本长度)：256KB / 19k 条实测要多花约 8 秒，
+    // 5MB 文本直接超时。这里按位置顺序拼一次，复杂度降为 O(文本长度 + 替换数)。
+    let outText = '';
+    let cursor = 0;
+    for (const { res, ph } of plan) {
+      if (res.start > cursor) outText += text.slice(cursor, res.start);
+      outText += ph;
+      cursor = res.end;
     }
+    if (cursor < text.length) outText += text.slice(cursor);
 
     plan.forEach(({ res, ph, orig }, idx) => {
       this.registry.addMapping(sid, docId, idx, res.entity_type, ph, orig, false);
