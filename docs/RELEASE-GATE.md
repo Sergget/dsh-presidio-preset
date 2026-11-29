@@ -294,6 +294,9 @@ node tests/doc/ooxml.mjs                    # DOC_OOXML 33 passed
 node tests/doc/xls.mjs                      # DOC_XLS 25 passed（.xls 读写往返）
 node tests/doc/fidelity.mjs                 # DOC_FIDELITY 15 passed
 node tests/doc/readonly.mjs                 # DOC_READONLY 10 passed（pdf/doc 只读）
+node tests/doc/paths.mjs                    # DOC_PATHS 45 passed（路径鲁棒性）
+node tests/doc/real-corpus.mjs              # DOC_REAL_CORPUS（42 份真实文档，缺素材时 SKIP）
+node tests/perf.mjs                         # PERF 4 passed（防 O(n²) 回归）
 
 # 3. 前端
 node tests/cli/integration.mjs              # CLI_INTEGRATION 34 passed
@@ -322,10 +325,14 @@ pwsh -NoProfile -File tools/check_paths.ps1 -Repo .                       # PASS
 
 ### 已知未覆盖（发布前应补）
 
-| 缺口 | 原因 | 补法 |
+| 缺口 | 现状 | 补法 |
 |---|---|---|
-| GUI 窗口与打包 | Electron 二进制下载失败（网络受限） | 用 `npx electron packages/gui` 手测 + electron-builder 打包 |
-| 真实 Word/WPS 产出的 docx | 现有用例是手工构造的最小 OOXML | 用 `testdata_v2/` 的真实文档跑一遍 |
-| 路径鲁棒性 | 中文/空格/深层目录仅手工验证 | 补 `tests/doc/paths.mjs` |
-| 大文件（10MB+） | 未测 | 用 testdata_v2 的大样本地 |
-| 内存占用与超长行 | 未测 | 加压力用例 |
+| GUI 窗口与打包 | Electron 二进制下载失败（GitHub 限速，代理下约 90KB/s，151MB 需 30 分钟+） | 二进制就位后 `npx electron packages/gui` 手测 + electron-builder 打包 |
+| 真实 Word/WPS 手工编辑文档 | `testdata_v2/` 的 42 份代码生成器文档已覆盖（real-corpus.mjs） | 用人工编辑过的真实文档再跑一遍 |
+| 5MB+ 超大单文件 | 1MB 约 9s（analyze 占 6.8s，15 个识别器各自全扫） | 属架构性成本，需拆分识别器或引入分段并发 |
+| Linux | D0 明确本期不做 | 代码已保可移植，补 CI 矩阵与打包配置即可 |
+
+**已补上的缺口**（曾列在此表，现已覆盖）：
+- ✅ 真实 Office 文档 → `tests/doc/real-corpus.mjs`（42 份，发现 xlsx inlineStr 缺陷）
+- ✅ 路径鲁棒性 → `tests/doc/paths.mjs`（45 项，发现 -redacted 剥离 bug）
+- ✅ 大文件性能回归 → `tests/perf.mjs`（断言增长不超线性）

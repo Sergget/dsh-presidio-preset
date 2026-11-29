@@ -23,7 +23,7 @@
 
 ## 1. 发布前检查
 
-一条命令跑全部（18 套）：
+一条命令跑全部（22 套）：
 
 ```powershell
 npm test
@@ -43,6 +43,9 @@ node tests/doc/ooxml.mjs                    # 33 项：docx/xlsx/pptx + run 拆�
 node tests/doc/fidelity.mjs                 # 15 项：样式/结构/段落数不变
 node tests/doc/xls.mjs                      # 25 项：.xls 读写往返（含公式限制）
 node tests/doc/readonly.mjs                 # 10 项：pdf/doc 识别 + 拒绝回写
+node tests/doc/paths.mjs                    # DOC_PATHS 45 passed：中文/空格/深层/特殊字符路径
+node tests/doc/real-corpus.mjs              # DOC_REAL_CORPUS：42 份真实文档（缺素材 SKIP）
+node tests/perf.mjs                         # PERF 4 passed：防 O(n²) 回归
 
 # 1.3 CLI 与 GUI
 node tests/cli/integration.mjs              # 34 项：往返、批量、退出码

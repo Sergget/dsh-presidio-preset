@@ -43,3 +43,6 @@ truthset/
 # install.ps1 生成的 bundle patch 安装产物 (含本机绝对路径占位符替换值);
 # 配置源仍是同目录不含绝对路径的 cordis.patch.yml 模板
 cordis.patch.yml.installed
+
+# 临时探针脚本，不入库
+.tmp-*
