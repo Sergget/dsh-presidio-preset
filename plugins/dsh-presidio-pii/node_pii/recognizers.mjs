@@ -448,7 +448,7 @@ function makePersonRecognizer() {
             probe = name;
           }
           if (![...probe].every(isCjk)) continue;
-          if ([...probe].slice(1).some((c) => NON_NAME_CHARS.has(c))) continue;
+          if ([...probe].slice(1).some((c) => NON_NAME_CHARS.has(c) && c !== "一")) continue;
           if (PERSON_STOPWORDS.has(probe)) continue;
           if (length === 3 && probe.length === 3 && PERSON_STOPWORDS.has(probe.slice(0, 2))) continue;
           const endEarly = i + name.length;
@@ -464,6 +464,19 @@ function makePersonRecognizer() {
           }
           const end = i + name.length;
           if (covered.has(`${i},${end}`)) break;
+
+          // 「任何一方」「某一项」「每一人」：数字字开头的两字候选几乎都是
+          // 量词短语的下半截，不是人名。单独放宽「一」后必须补这道闸，
+          // 否则「任何一方违约」会被识别成 PERSON:"何一"。
+          //
+          // 注意：只放宽了「一」（丁一凡这类真实人名需要），其余数字字
+          // （三、五、万等）仍按 NON_NAME_CHARS 拦截——放宽会破坏 golden #18
+          // 「由张三负责」的既有行为，那是等价性基准的一部分。
+          if (probe.length === 2 && probe[1] === '一') {
+            const prev = i > 0 ? text[i - 1] : '';
+            if ('任何某每'.includes(prev) || NUMBER_CHARS.has(prev)) continue;
+          }
+
           if (!leftContextOk(text, i)) {
             const left = text.slice(Math.max(0, i - 2), i);
             const weakRoleOk = ["员工", "职员", "同事", "客户", "联系人"].includes(left)
