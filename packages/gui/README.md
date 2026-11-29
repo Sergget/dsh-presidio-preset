@@ -36,27 +36,56 @@ npm --workspace @dsh-pii/gui exec electron .
 npx electron packages/gui
 ```
 
-## ⚠️ 当前环境限制
+## ⚠️ Electron 二进制就位，但本环境无法起窗口
 
-**Electron 二进制在本机下载失败**（`install.js` → `fetch failed`），原因与
-SheetJS CDN 相同：对外网络受限。因此：
+二进制已从 npmmirror 镜像下载并安装（`node_modules/electron/dist/electron.exe`，
+45.5.0，158,528,093 字节，ZIP 校验通过）。但**窗口仍无法在本环境启动**，实测如下：
 
-| 能力 | 状态 |
+| 尝试 | 结果 |
 |---|---|
-| `worker.mjs`（业务逻辑） | ✅ 已实现并通过 25 项测试 |
-| 主进程 / preload / 渲染层（代码） | ✅ 已实现 |
-| 启动窗口、真实点击验证 | ❌ 本环境无法验证（缺二进制） |
-| electron-builder 打包 | ❌ 同上，且从未来过 |
+| `electron.exe --version` | ✅ 输出 `v45.5.0` |
+| 不加 `--no-sandbox --disable-gpu` 直接跑 | ❌ exit 3，无输出 |
+| 最小 ESM 主进程（`--no-sandbox --disable-gpu`） | 打印第一行后卡住，`app.whenReady()` **永不 resolve** |
+| 加 `--disable-software-rasterizer` | ❌ **Segmentation fault**（JS 执行前，原生层崩溃） |
+| 会话环境 | `SESSIONNAME=Console`，但无真正交互式桌面 |
 
-**可验证的部分已隔离测透**：`tests/gui/worker.mjs` 直接驱动 worker_threads，
-覆盖脱敏、还原、映射、掩码预览、只读检测、批量错误隔离、不支持格式报错。
+**根因**：本机是受限执行环境（无交互式桌面会话）。Electron 的 GUI 子系统
+无法初始化——`ready` 事件不触发，进一步禁用软件光栅化直接段错误。
 
-网络可用后，需要补做的验证：
+**这不是代码缺陷**：业务逻辑全部隔离在 `worker.mjs`，不依赖 Electron，
+已由 `tests/gui/worker.mjs` 的 28 项测试独立跑通（脱敏、还原、映射、掩码预览、
+只读检测、批量错误隔离、不支持格式报错）。
 
-1. `npx electron packages/gui` 能起窗口
-2. 拖入 xlsx → 点一下 → 生成 `-redacted`（GUI 手测）
-3. 选中输出目录后产物落在该目录（worker 已测，需确认 IPC 传参链路）
-4. electron-builder 出绿色版 + NSIS 安装包，在干净 Windows 上双击可用
+要在有桌面的 Windows 上完成验证，执行：
+
+```powershell
+# 1. 起窗口
+npx electron packages/gui
+
+# 2. 手测：拖入 xlsx → 点一下 → 生成 -redacted
+# 3. 确认输出目录选择生效
+# 4. 打包
+npx electron-builder --win --dir     # 绿色版
+npx electron-builder --win nsis      # 安装包
+```
+
+## 依赖安装说明（给后续维护者）
+
+Electron 二进制在**受限网络**下很难拿到：
+
+- GitHub 直连：约 6KB/s，且连接被周期性掐断（`server closed abruptly`）
+- GitHub 走代理：约 90KB/s，151MB 需 30 分钟+
+- **npmmirror 镜像：4.4MB/s，34 秒完成** ← 推荐
+
+```bash
+curl -L -o el.zip \
+  https://registry.npmmirror.com/-/binary/electron/45.5.0/electron-v45.5.0-win32-x64.zip
+unzip -q -o el.zip -d node_modules/electron/dist
+echo "electron.exe" > node_modules/electron/path.txt
+```
+
+> 踩过的坑：**不要并发跑多个 `curl -C -` 写同一个文件**——会让文件超出应有大小
+> 且 ZIP 结构错乱，无法恢复，只能重下。
 
 ## 平台
 

@@ -76,8 +76,10 @@ git status --porcelain     # 有无未提交改动，记录进发布说明
 git rev-parse HEAD
 ```
 
-> **GUI 窗口未验证**：Electron 二进制在本机下载失败。发布前若条件允许，
-> 必须补做 `npx electron packages/gui` 起窗口 + 拖一个 xlsx 走完整流程。
+> **GUI 窗口未验证**：Electron 二进制已从 npmmirror 就位并通过 ZIP 校验，
+> 但本机为无交互式桌面的受限环境——`app.whenReady()` 不触发，禁用软件光栅化会
+> 段错误。发布前**必须**在有桌面的 Windows 上补做 `npx electron packages/gui`
+> + 拖一个 xlsx 走完整流程，并完成 electron-builder 打包验证。
 
 > **不再有聚合门禁脚本**。上列命令的退出码与末行输出就是判据；任何一项非全绿即阻断发布，
 > 不允许「看起来能用」放行。门禁清单里标 `RETIRED` 的项（#6/#8/#9/#10/#12）既无判据也无证据，

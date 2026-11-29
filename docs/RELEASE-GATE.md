@@ -327,7 +327,7 @@ pwsh -NoProfile -File tools/check_paths.ps1 -Repo .                       # PASS
 
 | 缺口 | 现状 | 补法 |
 |---|---|---|
-| GUI 窗口与打包 | Electron 二进制下载失败（GitHub 限速，代理下约 90KB/s，151MB 需 30 分钟+） | 二进制就位后 `npx electron packages/gui` 手测 + electron-builder 打包 |
+| GUI 窗口与打包 | 二进制已从 npmmirror 就位（45.5.0，ZIP 校验通过），但本机无交互式桌面：`app.whenReady()` 不触发，禁软件光栅化会段错误 | 在有桌面的 Windows 上 `npx electron packages/gui` 手测 + electron-builder 打包 |
 | 真实 Word/WPS 手工编辑文档 | `testdata_v2/` 的 42 份代码生成器文档已覆盖（real-corpus.mjs） | 用人工编辑过的真实文档再跑一遍 |
 | 5MB+ 超大单文件 | 1MB 约 9s（analyze 占 6.8s，15 个识别器各自全扫） | 属架构性成本，需拆分识别器或引入分段并发 |
 | Linux | D0 明确本期不做 | 代码已保可移植，补 CI 矩阵与打包配置即可 |
