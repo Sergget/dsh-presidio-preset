@@ -56,3 +56,6 @@ cordis.patch.yml.installed
 .p.log
 .p.err
 .probe/
+
+# 输入法/系统在 cwd 写下的日志，不入库
+debug.log
