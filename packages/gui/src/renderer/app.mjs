@@ -164,6 +164,16 @@ function showSummary(sum) {
 
   let html = parts.join(' · ');
   if (types) html += `<br>实体分布：${types}`;
+
+  // 还原时若没勾选"覆盖写回"，原文件仍是脱敏状态，产物在 -restored/ 目录里。
+  // 用户很容易以为"还原没生效"，这里明确指出来。
+  if (state.mode === 'restore' && !$( 'overwrite-restore').checked && sum.restored > 0) {
+    const outs = collected.filter((f) => f.output).map((f) => f.output);
+    if (outs.length) {
+      html += `<div class="hint">还原产物已写入新文件，原文件保持不变：<br>${
+        outs.map((o) => `<code>${o}</code>`).join('<br>')}</div>`;
+    }
+  }
   // 预览只展示掩码值，完整 PII 永不上屏
   if (sum.preview?.length) {
     html += `<div class="preview">识别预览（已掩码）：<br>${sum.preview

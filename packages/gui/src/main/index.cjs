@@ -28,12 +28,23 @@ function createWindow() {
     title: 'PII 脱敏工具',
     webPreferences: {
       // 渲染进程不直接用 Node 能力，一律走 IPC，收窄攻击面
-      preload: path.join(HERE, 'preload.mjs'),
+      preload: path.join(HERE, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
     },
   });
+
+  // preload 加载失败是静默的：渲染层拿不到 window.api，所有按钮都无响应，
+  // 但控制台不一定有提示。这里显式记录，避免再出现"点了没反应"却查不到原因。
+  const preloadPath = path.join(HERE, 'preload.cjs');
+  if (!fs.existsSync(preloadPath)) {
+    console.error(`[pii-gui] preload 不存在: ${preloadPath}`);
+  }
+  mainWindow.webContents.on('preload-error', (_e, p, err) => {
+    console.error(`[pii-gui] preload 加载失败 ${p}: ${err.message}`);
+  });
+
   mainWindow.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'));
   mainWindow.on('closed', () => { mainWindow = null; });
 }
