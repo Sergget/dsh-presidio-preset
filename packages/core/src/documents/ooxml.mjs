@@ -61,10 +61,26 @@ const W_PARA = /<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g;
 // run 内的文本节点：<w:t ...>文字</w:t>
 const W_T = /<w:t\b([^>]*)>([\s\S]*?)<\/w:t>/g;
 
-/** XML 文本反转义（只处理 w:t 里可能出现的实体） */
+/**
+ * XML 文本反转义：命名实体 + 数字实体。
+ *
+ * 数字实体必须处理——Office 文档里中文常用 `&#22995;` 这种形式存储，
+ * 只解命名实体会得到一串 `&#...;`，既无法识别 PII 也无法正确还原。
+ *
+ * @param {string} s
+ * @returns {string}
+ */
 function unescapeXml(s) {
-  return s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  return s
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      try { return String.fromCodePoint(parseInt(hex, 16)); } catch { return _m; }
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      try { return String.fromCodePoint(parseInt(dec, 10)); } catch { return _m; }
+    })
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
 }
 
 /** XML 文本转义（回写时必须转义，否则会破坏文档结构） */
@@ -170,45 +186,115 @@ function writeDocx(srcPath, outPath, unitMap) {
 
 // ── xlsx / pptx ─────────────────────────────────────────────────────────────
 
-/** xlsx 的共享字符串表 + 各 sheet */
+// xlsx 的两种字符串存储：
+//   1. 共享字符串（c/@t="s"）→ 值在 xl/sharedStrings.xml，单元格里存索引
+//   2. 内联字符串（c/@t="inlineStr"）→ 值直接写在 sheet 的 <is><t> 里
+//
+// 真实文件里两种都常见：Excel 自己存盘多用共享字符串，而代码生成器
+// （openpyxl、各种导出库）倾向 inlineStr。只支持其一会导致整类文件"无文本单元"。
+// 实测 testdata_v2 的 13 个 xlsx 全是 inlineStr，早期实现因此完全失效。
+
+/** 匹配 sheet 里的单元格：<c ...>...</c>，捕获开标签与内部内容 */
+const XLSX_CELL = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+/** <is> 内的文本（inlineStr） */
+const XLSX_IS_T = /<is>([\s\S]*?)<\/is>/;
+/** 任意 <t> 文本节点 */
+const XLSX_T = /<t\b[^>]*>([\s\S]*?)<\/t>/;
+
+/**
+ * 提取 xlsx 的文本单元。
+ *
+ * 共享字符串与内联字符串都纳入；键格式区分两者，回写时分别处理。
+ * 公式单元格（含 <f>）跳过：替换其显示值会与计算结果不一致。
+ *
+ * @param {string} filePath
+ * @returns {{entries: object, units: Array}}
+ */
 function extractXlsx(filePath) {
   const entries = readZip(filePath);
   const units = [];
+
+  // 1. 共享字符串表
   const shared = readEntryText(entries, 'xl/sharedStrings.xml');
   if (shared) {
     const re = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
     let m; let i = 0;
     while ((m = re.exec(shared)) !== null) {
-      const text = unescapeXml((m[1].match(/<t\b[^>]*>([\s\S]*?)<\/t>/) || [])[1] || '');
+      const t = m[1].match(XLSX_T);
+      const text = t ? unescapeXml(t[1]) : '';
       if (text.trim()) units.push({ key: `xlsx:shared:${i}`, text });
       i++;
     }
   }
+
+  // 2. 各 sheet 的内联字符串
+  for (const name of Object.keys(entries)) {
+    if (!/^xl\/worksheets\/sheet\d+\.xml$/.test(name)) continue;
+    const xml = DECODER.decode(entries[name]);
+    const sheetNo = (name.match(/sheet(\d+)\.xml/) || [])[1];
+    XLSX_CELL.lastIndex = 0;
+    let m;
+    while ((m = XLSX_CELL.exec(xml)) !== null) {
+      const attrs = m[1];
+      const inner = m[2];
+      // 只处理 inlineStr；共享字符串已由上面处理，公式单元格跳过
+      if (!/t\s*=\s*"inlineStr"/.test(attrs)) continue;
+      if (/<f\b/.test(inner)) continue;
+      const addr = (attrs.match(/r\s*=\s*"([A-Z]+\d+)"/) || [])[1];
+      if (!addr) continue;
+      const isBlock = inner.match(XLSX_IS_T);
+      const t = (isBlock ? isBlock[1] : inner).match(XLSX_T);
+      const text = t ? unescapeXml(t[1]) : '';
+      if (text.trim()) units.push({ key: `xlsx:inline:${sheetNo}:${addr}`, text });
+    }
+  }
+
   return { entries, units };
 }
 
 /**
- * 回写 xlsx：只改 xl/sharedStrings.xml 的对应 <si> 条目。
+ * 回写 xlsx：分别处理共享字符串表与各 sheet 的内联字符串。
  *
- * 注意 xlsx 的两种字符串存储：
- *   1. 共享字符串（t="s"）→ 值在 sharedStrings.xml，本函数处理这一类
- *   2. 内联字符串（t="inlineStr"）→ 值直接写在 sheet 里，本期不处理
- * 公式单元格（<f>）一律跳过，避免破坏计算链。
+ * 公式单元格一律跳过，避免破坏计算链。
+ *
+ * @param {string} srcPath
+ * @param {string} outPath
+ * @param {Map<string, string>} unitMap
  */
 function writeXlsx(srcPath, outPath, unitMap) {
   const entries = readZip(srcPath);
+
+  // 1. 共享字符串
   const shared = readEntryText(entries, 'xl/sharedStrings.xml');
   if (shared && unitMap.size) {
     let i = 0;
-    const next = shared.replace(/<si\b[^>]*>([\s\S]*?)<\/si>/g, (whole, inner) => {
+    const next = shared.replace(/<si\b[^>]*>([\s\S]*?)<\/si>/g, (whole) => {
       const repl = unitMap.get(`xlsx:shared:${i}`);
       i++;
       if (repl === undefined) return whole;
-      // 保留 <si> 开标签，替换其内部唯一的 <t> 文本
       return whole.replace(/<t\b([^>]*)>([\s\S]*?)<\/t>/, (_w, attrs) => `<t${attrs}>${escapeXml(repl)}</t>`);
     });
     setEntryText(entries, 'xl/sharedStrings.xml', next);
   }
+
+  // 2. 各 sheet 的内联字符串
+  for (const name of Object.keys(entries)) {
+    if (!/^xl\/worksheets\/sheet\d+\.xml$/.test(name)) continue;
+    const sheetNo = (name.match(/sheet(\d+)\.xml/) || [])[1];
+    const xml = DECODER.decode(entries[name]);
+    let changed = false;
+    const next = xml.replace(XLSX_CELL, (whole, attrs, inner) => {
+      const key = `xlsx:inline:${sheetNo}:${(attrs.match(/r\s*=\s*"([A-Z]+\d+)"/) || [])[1]}`;
+      const repl = unitMap.get(key);
+      if (repl === undefined) return whole;
+      changed = true;
+      // 只替换 <is> 里第一个 <t> 的文本，保留单元格属性与格式
+      const newInner = inner.replace(/(<is\b[^>]*>[\s\S]*?)<t\b([^>]*)>([\s\S]*?)<\/t>/, (_w, pre, tAttrs) => `${pre}<t${tAttrs}>${escapeXml(repl)}</t>`);
+      return `<c${attrs}>${newInner}</c>`;
+    });
+    if (changed) setEntryText(entries, name, next);
+  }
+
   writeZip(entries, outPath);
 }
 

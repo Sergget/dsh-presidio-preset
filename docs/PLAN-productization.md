@@ -100,7 +100,7 @@ zip 条目: [Content_Types].xml,word/document.xml
 |---|---|---|---|---|
 | 纯文本 redact/restore | ✅ | ✅ | ✅ | 已实现，往返逐字相等 |
 | .docx 读写 | ✅ | ✅ | ❌（保持纯文本拦截） | 已实现，fflate 原位替换，样式保留 |
-| .xlsx 读写 | ✅ | ✅ | ❌ | 已实现（sharedStrings） |
+| .xlsx 读写 | ✅ | ✅ | ❌ | 已实现（sharedStrings + inlineStr 双通道） |
 | .pptx 读写 | ✅ | ✅ | ❌ | 已实现 |
 | .xls 读写 | ✅ | ✅ | ❌ | **已实现**（SheetJS 0.20.3 经 vendor 固化；见 §3.4） |
 | .pdf 只读检测 | ✅ | ✅ | ❌ | 已实现（pdfjs 文本层） |
@@ -387,8 +387,14 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 | 2 | GUI 传了 `outDir` 但 worker 未透传 | 用户选的输出目录被静默忽略 | 修正调用，测试断言落到指定目录 |
 | 3 | CLI 与 worker 的 `-redacted` 剥离规则不一致 | restore 产物落进 `x-redacted/x-restored/` 套层 | 下沉到 core `io.mjs` 统一 |
 | 4 | docx 回填丢段落/run 属性 | 回写会损坏样式 | 改为只替换 `w:t` 文本节点，保留全部属性；15 项保真测试验证 |
+| 5 | xlsx 只处理 sharedStrings，忽略 inlineStr | **真实 xlsx 全部「无文本单元」**（testdata_v2 的 13 个 xlsx 都是 inlineStr），等于 xlsx 支持完全失效 | 增加 inlineStr 通道；同时修 XML 数字实体解码（`&#22995;` 形式的英文），修复后这些文件从 0 单元变为 72-101 单元 |
+| 6 | 文件名本身带 `-redacted` 时 restore 输出残留后缀 | 产出 `z-restored/z-redacted.txt` | 分别记录 dirStem 与 stem，各用于目录名与文件名 |
 
-合计约 **15 个工作日**（实际完成 M0–M5，M4 的窗口验证待网络可用后补）。
+> 缺陷 5 是**真实语料测试**发现的——手工构造的最小 OOXML 永远用 sharedStrings，
+> 所以 33 项 ooxml 测试全绿也掩盖了它。这印证了 `tests/doc/real-corpus.mjs` 的必要性：
+> 用 `testdata_v2/` 的 42 份真实文档跑，才暴露"看起来支持实际不支持"的问题。
+
+合计约 **15 个工作日**（实际完成 M0–M5，M4 的窗口验证待 Electron 二进制就位后补）。
 
 **依赖顺序**：M0 → M1/M2 可并行 → M3/M4 可并行。
 
@@ -403,19 +409,23 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 | 纯文本往返 | 8 种格式逐字相等 | `tests/doc/roundtrip.mjs` | ✅ 75 项 |
 | OOXML 往返 | docx/xlsx/pptx + run 拆分 | `tests/doc/ooxml.mjs` | ✅ 33 项 |
 | 格式保真 | 段落/run 属性、表格、数量不变 | `tests/doc/fidelity.mjs` | ✅ 15 项 |
-| 只读格式 | pdf/doc/xls 识别 + 拒绝回写 | `tests/doc/readonly.mjs` | ✅ 12 项 |
+| .xls 往返 | BIFF8 读写、单元格保留、公式限制 | `tests/doc/xls.mjs` | ✅ 25 项 |
+| 只读格式 | pdf/doc 识别 + 拒绝回写 | `tests/doc/readonly.mjs` | ✅ 10 项 |
+| 路径鲁棒性 | 中文/空格/深层/特殊字符/长文件名 | `tests/doc/paths.mjs` | ✅ 45 项 |
+| 真实语料 | testdata_v2 的 42 份真实 Office 文档 | `tests/doc/real-corpus.mjs` | ✅（缺素材时 SKIP 并说明） |
 | CLI 集成 | 往返、批量、退出码、缺映射 | `tests/cli/integration.mjs` | ✅ 34 项 |
 | GUI worker | 脱敏/还原/掩码预览/只读/错误隔离 | `tests/gui/worker.mjs` | ✅ 25 项 |
 | 插件层 | 统一包、屏蔽词、显示还原、后台任务 | `tests/js/*.mjs` | ✅ 全绿 |
 | 副本一致性 | core 与插件内嵌副本不漂移 | `tools/check-engine-sync.mjs` | ✅ |
 
 **尚未覆盖**（需补）：
-- 路径鲁棒性专项（中文/空格/深层目录）——目前只在手工验证中覆盖
-- 真实 Word/WPS 产出的 docx（现有用例是手工构造的最小 OOXML）
-- 10MB+ 大文件与超长行
+- 10MB+ 大文件与超长行（性能与内存）
 - GUI 窗口级 E2E（依赖 Electron 二进制）
+- 真实 Word/WPS **手工编辑**过的文档（现有语料是代码生成器产出）
 
-**语料**：`testdata_v2/` 有 7 类合成语料（gitignore），可作大文件与真实格式的来源。
+**语料**：`testdata_v2/` 的 42 份真实 Office 文档已被 `real-corpus.mjs` 覆盖
+（29 docx / 13 xlsx / 1 pptx）。该目录在 `.gitignore` 内，缺素材时测试会 SKIP 并说明，
+不会静默通过。
 
 ---
 

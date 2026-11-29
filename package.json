@@ -10,7 +10,7 @@
   "scripts": {
     "test:engine": "node tests/node/engine-equivalence.mjs",
     "test:normalize": "node tests/normalize-sep.mjs",
-    "test:doc": "node tests/doc/roundtrip.mjs && node tests/doc/ooxml.mjs && node tests/doc/xls.mjs && node tests/doc/fidelity.mjs && node tests/doc/readonly.mjs && node tests/doc/paths.mjs",
+    "test:doc": "node tests/doc/roundtrip.mjs && node tests/doc/ooxml.mjs && node tests/doc/xls.mjs && node tests/doc/fidelity.mjs && node tests/doc/readonly.mjs && node tests/doc/paths.mjs && node tests/doc/real-corpus.mjs",
     "test:plugin": "node tests/js/plugin_unified.mjs",
     "test:cli": "node tests/cli/integration.mjs",
     "test:gui": "node tests/gui/worker.mjs",
