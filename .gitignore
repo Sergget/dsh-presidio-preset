@@ -46,3 +46,6 @@ cordis.patch.yml.installed
 
 # 临时探针脚本，不入库
 .tmp-*
+
+# NER 探针的模型文件（约 100MB，不入库）
+.ner-probe/
