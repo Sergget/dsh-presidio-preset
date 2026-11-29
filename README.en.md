@@ -103,8 +103,14 @@ Supported formats:
 |---|---|---|
 | Plain text | txt / md / csv / json / xml / html / eml | redact + restore |
 | Office (writable) | docx / xlsx / pptx | redact + restore, **original formatting preserved** |
-| Legacy (read-only) | pdf / doc / xls | detect and report only, no write-back |
+| Legacy Office | xls | redact + restore (**formulas are lost**, see below) |
+| Read-only | pdf / doc | detect and report only, no write-back |
 | RTF | rtf | redacted output is plain text (in-place editing would corrupt the format) |
+
+> **Two `.xls` caveats**: SheetJS community edition does not write formulas, so formula
+> cells keep only their computed value after redaction; and rewriting the whole workbook
+> may alter styling. **Prefer `.xlsx` over `.xls`** — `.xlsx` is edited in place, so both
+> formulas and formatting survive.
 
 ## Graphical interface (GUI)
 

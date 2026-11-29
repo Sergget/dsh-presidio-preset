@@ -114,18 +114,52 @@ try {
   const backXml = new TextDecoder('utf-8').decode(backZip['word/document.xml']);
   check('docx 还原含原文', backXml.includes('张伟') && backXml.includes('13800138000'));
 
-  // ── 4. 只读格式不写回 ───────────────────────────────────────────────────
+  // ── 4. 只读格式不写回；.xls 现已可写 ─────────────────────────────────────
   console.log('\n[只读格式]');
-  const ro = path.join(tmp, 'old.xls');
-  // 造一个带 OLE2 头的假 xls，内含可扫描的 UTF-16LE 文本
-  const header = Buffer.from([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
-  const payload = Buffer.from('110101199001011234', 'utf16le');
-  fs.writeFileSync(ro, Buffer.concat([header, payload]));
+  // 构造结构合法的 PDF（含正确 xref 偏移），验证只读路径不落盘。
+  // 手工拼最小 PDF 必须算准 xref 偏移，否则 pdfjs 会报 Invalid PDF structure。
+  const pdfText = 'Zhang Wei 110101199001011234';
+  const objs = [
+    '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj',
+    '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj',
+    '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj',
+    `4 0 obj<</Length ${pdfText.length + 40}>>stream\nBT /F1 12 Tf 72 720 Td (${pdfText}) Tj ET\nendstream endobj`,
+    '5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offs = [];
+  for (const o of objs) { offs.push(pdf.length); pdf += `${o}\n`; }
+  const xrefStart = pdf.length;
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offs) pdf += `${String(off).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${xrefStart}\n%%EOF\n`;
 
+  const ro = path.join(tmp, 'doc.pdf');
+  fs.writeFileSync(ro, pdf, 'latin1');
   const r5 = run(['redact', ro]);
-  check('xls redact 退出码 0', r5.code === 0, `code=${r5.code} stderr=${r5.stderr}`);
-  check('xls 提示只读', /只读/.test(r5.stdout), `stdout=${r5.stdout}`);
-  check('xls 不产生 redacted 目录', !fs.existsSync(path.join(tmp, 'old-redacted')));
+  check('.pdf redact 退出码 0', r5.code === 0, `code=${r5.code} stdout=${r5.stdout.replace(/\n/g, ' ')}`);
+  check('.pdf 提示只读', /只读/.test(r5.stdout), `stdout=${r5.stdout.replace(/\n/g, ' ')}`);
+  check('.pdf 不产生 redacted 目录', !fs.existsSync(path.join(tmp, 'doc-redacted')));
+
+  console.log('\n[.xls 已可写]');
+  // 造一份真实 .xls（OLE2 + SheetJS），验证 CLI 能落盘脱敏产物与映射
+  const XLSX = (await import('xlsx')).default;
+  const ws = XLSX.utils.aoa_to_sheet([['姓名', '电话'], ['张伟', '13800138000']]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'S1');
+  const xls = path.join(tmp, 'real.xls');
+  fs.writeFileSync(xls, XLSX.write(wb, { bookType: 'biff8', type: 'buffer' }));
+
+  const rXls = run(['redact', xls]);
+  check('.xls redact 退出码 0', rXls.code === 0, `code=${rXls.code} out=${rXls.stdout}`);
+  const redXls = path.join(tmp, 'real-redacted', 'real.xls');
+  check('.xls 产物存在', fs.existsSync(redXls));
+  check('.xls 生成映射', fs.existsSync(`${redXls}.mapping.csv`));
+  if (fs.existsSync(redXls)) {
+    const back = XLSX.read(fs.readFileSync(redXls), { type: 'buffer' });
+    const flat = XLSX.utils.sheet_to_json(back.Sheets[back.SheetNames[0]], { header: 1 }).flat().join('|');
+    check('.xls 内容已脱敏', !flat.includes('张伟') && flat.includes('⟦PII:PERSON'), flat);
+  }
 
   // ── 5. 目录递归批量 ─────────────────────────────────────────────────────
   console.log('\n[目录批量]');

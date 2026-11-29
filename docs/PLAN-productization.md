@@ -102,7 +102,7 @@ zip 条目: [Content_Types].xml,word/document.xml
 | .docx 读写 | ✅ | ✅ | ❌（保持纯文本拦截） | 已实现，fflate 原位替换，样式保留 |
 | .xlsx 读写 | ✅ | ✅ | ❌ | 已实现（sharedStrings） |
 | .pptx 读写 | ✅ | ✅ | ❌ | 已实现 |
-| .xls **只读检测** | ✅ | ✅ | ❌ | D3 降级：CDN 不可达，归入只读 |
+| .xls 读写 | ✅ | ✅ | ❌ | **已实现**（SheetJS 0.20.3 经 vendor 固化；见 §3.4） |
 | .pdf 只读检测 | ✅ | ✅ | ❌ | 已实现（pdfjs 文本层） |
 | .doc 只读检测（D1） | ✅ | ✅ | ❌ | 已实现（word-extractor） |
 | .rtf | ✅ | ✅ | ❌ | 已实现，但**回写转为纯文本**（见 §3.2） |
@@ -234,7 +234,7 @@ export async function writeUnits(srcPath, outPath, unitMap, opts) -> void  // �
 保留的备选（本期不做）：若后续用户强烈要求原地回写，可加 LibreOffice 转换作为
 **可选**扩展（需用户自装 `soffice`），但不进主线。
 
-### 3.4 SheetJS 来源 —— 已定 D3：官方 CDN
+### 3.4 SheetJS 来源 —— D3 的实际落地：vendor 固化
 
 `npm` 上的 `xlsx@0.18.5` **有两个 high 漏洞且无修复**：
 
@@ -248,21 +248,43 @@ No fix available
 
 原因：SheetJS 已停止在 npm 发布新版本，改走自有 CDN。
 
-**决策：从官方 CDN 安装**，不使用 npm 上的旧版：
+**实施过程中的三次反复**（如实记录）：
+
+1. **首次尝试（网络受限）**：直连 CDN 只有约 4KB/s，2.4MB 多次下载被截断，
+   当时按预案把 `.xls` 降级为只读。
+2. **网络恢复后**：直连仍只有 6KB/s（是 CDN 侧限速，不是本地问题）；
+   **走代理 22 秒下完**（105KB/s）。教训是这类大文件必须试代理通道。
+3. **最终落地**：tarball 下载后固化到 `vendor/`，`package.json` 用本地路径引用：
 
 ```json
-// packages/core/package.json
+// package.json（仓库根）
 "dependencies": {
   "fflate": "^0.8.3",
-  "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  "xlsx": "file:vendor/xlsx-0.20.3.tgz"
 }
 ```
 
-**落地约束**：
-- 安装时必须联网到 `cdn.sheetjs.com`；离线环境需预先缓存该 tgz 到内网镜像。
-- 若某环境无法访问 CDN，**降级方案是 .xls 只读**（用 `exceljs` 或跳过），
-  不是回退到 npm 旧版。
-- 依赖锁文件（`package-lock.json`）必须提交，固定 tgz 的完整性哈希。
+**为什么用 vendor 而不是 CDN URL**：
+- 构建可重复——不依赖构建时的网络状况，也不会因 CDN 改版而失效。
+- 离线/内网可直接用——把仓库拷过去就能装。
+- `package-lock.json` 仍记录完整性哈希，供应链可核验。
+
+**校验**：`npm audit` → `found 0 vulnerabilities`（0.20.3 已修复那两个 advisory）。
+
+### 3.5 `.xls` 回写的两个已知限制
+
+必须在 UI 与文档中如实说明，不能让用户以为它是无损通道：
+
+| 限制 | 原因 | 影响 |
+|---|---|---|
+| **公式会丢失** | SheetJS community 版不写公式（Pro 版功能）；读入带 `f` 的单元格写回后只剩值 | 工资表若有公式列，脱敏后公式消失，需人工恢复 |
+| **样式可能变化** | BIFF8 是二进制记录流，只能整簿重写，无法像 OOXML 那样只改一段 XML | 字体/边框等格式可能与原文件有差异 |
+
+> 对比：`.xlsx`（OOXML）走原位替换，公式与样式都不受影响。**能存为 .xlsx 就不要用 .xls**。
+>
+> 另外 SheetJS 会**丢弃 `!ref` 范围外的单元格**，因此我们读取时用原始二进制
+> （而非重新构造），确保 ref 原样保留；非法输入（非 OLE2 签名）会显式报错，
+> 因为 SheetJS 会把任意文本当作 CSV「成功」解析，不拦截就会误报"已处理"。
 
 ---
 
@@ -404,11 +426,12 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 | D0 | 平台范围 | **Windows only**，本期不做 Linux |
 | D1 | .doc 策略 | **A：只读检测** |
 | D2 | GUI 栈 | **Electron** |
-| D3 | SheetJS 来源 | **官方 CDN** → **实际降级为 .xls 只读**（CDN 约 4KB/s，2.4MB 多次下载被截断） |
+| D3 | SheetJS 来源 | **官方 CDN 下载 + vendor 固化**（`xlsx-0.20.3.tgz` 存入 `vendor/`，`package.json` 用 `file:` 引用） |
 
-见文首「决策记录」。D3 的原计划是走官方 CDN 得到 .xls 回写；实施时实测该通道
-在本网络不可用，按预案降级为 .xls 只读（与 .pdf/.doc 一致，也与 Python 时代口径相同）。
-若将来网络或内网镜像能稳定提供 `xlsx-0.20.3.tgz`，可按 §3.2 的表恢复回写能力。
+见文首「决策记录」。D3 的实施经历了三次反复：网络受限时曾降级为 .xls 只读；
+网络恢复后直连 CDN 仍被限速到 6KB/s，**改用代理 22 秒下完**，最终把 tarball 固化进
+`vendor/` 以摆脱构建期网络依赖。`.xls` 现在可读写，但受 SheetJS community 版限制
+**不保留公式**（见 §3.5）。
 
 ---
 

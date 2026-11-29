@@ -291,8 +291,9 @@ node tests/normalize-sep.mjs                # NORMALIZE_SEP 18 passed
 # 2. 文档层（CLI/GUI 的能力来源）
 node tests/doc/roundtrip.mjs                # DOC_ROUNDTRIP 75 passed
 node tests/doc/ooxml.mjs                    # DOC_OOXML 33 passed
+node tests/doc/xls.mjs                      # DOC_XLS 25 passed（.xls 读写往返）
 node tests/doc/fidelity.mjs                 # DOC_FIDELITY 15 passed
-node tests/doc/readonly.mjs                 # DOC_READONLY 12 passed
+node tests/doc/readonly.mjs                 # DOC_READONLY 10 passed（pdf/doc 只读）
 
 # 3. 前端
 node tests/cli/integration.mjs              # CLI_INTEGRATION 34 passed

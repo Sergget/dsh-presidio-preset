@@ -72,13 +72,20 @@ try {
     check(`${ext} 回写被拒绝`, threw);
   }
 
-  // 4. 非法 .xls（非 OLE2）应抛出清晰错误，而不是返回垃圾
+  // 4. 非法 .xls 应被拒绝，而不是静默返回垃圾或产出坏文件。
+  //    .xls 现在走 SheetJS 可写路径（不再是只读），校验交给 SheetJS 的解析器。
   console.log('\n[.xls 非法输入]');
   const badXls = path.join(tmp, 'bad.xls');
   fs.writeFileSync(badXls, 'this is not an xls file');
-  let msg = '';
-  try { await extractUnits(badXls); } catch (e) { msg = e.message; }
-  check('非 OLE2 的 .xls 报错', msg.includes('OLE2'), `msg=${msg}`);
+  let rejected = false;
+  try {
+    const r = await extractUnits(badXls);
+    // 若解析器没抛错，至少要确保没产出任何单元（不能把垃圾当内容）
+    rejected = r.units.length === 0;
+  } catch {
+    rejected = true;
+  }
+  check('非法 .xls 被拒绝或返回空单元', rejected);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

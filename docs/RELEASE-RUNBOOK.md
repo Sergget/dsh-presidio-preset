@@ -41,7 +41,8 @@ node tests/normalize-sep.mjs                # 18 项：实体插值要吞、两�
 node tests/doc/roundtrip.mjs                # 75 项：8 种纯文本格式往返
 node tests/doc/ooxml.mjs                    # 33 项：docx/xlsx/pptx + run 拆分
 node tests/doc/fidelity.mjs                 # 15 项：样式/结构/段落数不变
-node tests/doc/readonly.mjs                 # 12 项：pdf/doc/xls 识别 + 拒绝回写
+node tests/doc/xls.mjs                      # 25 项：.xls 读写往返（含公式限制）
+node tests/doc/readonly.mjs                 # 10 项：pdf/doc 识别 + 拒绝回写
 
 # 1.3 CLI 与 GUI
 node tests/cli/integration.mjs              # 34 项：往返、批量、退出码
@@ -125,21 +126,24 @@ diff assets   plugins/dsh-presidio-pii/assets   -Recurse
 |---|---|---|---|
 | 纯文本（txt/md/csv/json/xml/html/eml） | ✅ | ✅ | 插件拦截工具结果；CLI/GUI 处理文件 |
 | `.docx` / `.xlsx` / `.pptx` | ❌ | ✅ | CLI/GUI 用 fflate 原位替换 XML，**格式与样式保留** |
+| `.xls` | ❌ | ✅ | SheetJS 整簿读写；**公式会丢失**，样式可能变化 |
 | `.rtf` | ❌ | ⚠️ | 脱敏后输出为纯文本（原地改需重编码代码页，风险高于收益） |
-| `.pdf` / `.doc` / `.xls` | ❌ | ⚠️ 只读 | 仅识别并报告，不回写原格式 |
+| `.pdf` / `.doc` | ❌ | ⚠️ 只读 | 仅识别并报告，不回写原格式 |
 | jieba 分词（nr/ns 词性过滤） | ❌ | ❌ | 永久放弃（Node 侧不引入 nodejieba） |
 | Python 代码规则（`.py` 的 `analyze()`） | ❌ | ❌ | 跳过并告警，仅支持 JSON 正则规则 |
 | 图片内文字、base64/UTF-16 编码载荷 | ❌ | ❌ | 已知缺口 |
 
-> **`.xls` 为何只读**：能可靠写 BIFF8 的 SheetJS 新版只在官方 CDN 分发，实测该通道
-> 约 4KB/s（2.4MB 需 10 分钟，多次下载被截断）；npm 上的 0.18.5 有两个未修复 high 漏洞。
-> 按产品计划 D3 的降级条款归入只读。网络或内网镜像可用后可恢复回写能力。
+> **`.xls` 的注意事项**：能写 BIFF8 的 SheetJS community 版**不写公式**（Pro 版才有），
+> 脱敏后公式单元格只剩计算结果；整簿重写也可能改变样式。依赖放在 `vendor/xlsx-0.20.3.tgz`
+> （不依赖构建期网络，`npm audit` 0 漏洞）。发布说明应引导用户尽量用 `.xlsx`：
+> 它走原位替换，公式与样式都不受影响。
 
 ### 发布说明必写的三句话
 
 1. **装 DSH 插件 ≠ 能处理 Office 文件**，Office 需走 CLI 或 GUI。
 2. **映射文件是还原钥匙**，含明文原文，只能与脱敏产物分开保管。
-3. **只读格式只出检测报告**，不能指望它生成脱敏后的 pdf/doc/xls。
+3. **`.pdf` / `.doc` 只出检测报告**，不能指望它们生成脱敏后的原格式文件；
+   且 `.xls` 会丢公式。
 
 ## 4. MANUAL：DSH 进程内 E2E（需人工）
 

@@ -81,16 +81,52 @@ try {
   check('还原后逐字相等', fs.readFileSync(restored, 'utf8') === SAMPLE,
     `got=${JSON.stringify(fs.readFileSync(restored, 'utf8'))}`);
 
-  // ── 4. 只读格式：只检测，不写回 ──────────────────────────────────────────
+  // ── 4. 只读格式：只检测，不写回（.xls 现已可写，见第 4b 节） ─────────────
   console.log('\n[只读格式]');
-  const xls = path.join(tmp, 'old.xls');
-  const header = Buffer.from([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
-  fs.writeFileSync(xls, Buffer.concat([header, Buffer.from('110101199001011234', 'utf16le')]));
-  const r3 = await runWorker('redact', [xls]);
-  const xlsMsg = r3.messages.find((m) => m.kind === 'file');
-  check('只读状态标记为 readonly', xlsMsg?.status === 'readonly', JSON.stringify(xlsMsg));
-  check('只读带说明', typeof xlsMsg?.note === 'string' && xlsMsg.note.length > 0);
-  check('只读不产生产物', !fs.existsSync(path.join(tmp, 'old-redacted')));
+  // 用结构合法的 PDF 验证只读路径
+  const pdfText = 'Zhang Wei 110101199001011234';
+  const objs = [
+    '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj',
+    '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj',
+    '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj',
+    `4 0 obj<</Length ${pdfText.length + 40}>>stream\nBT /F1 12 Tf 72 720 Td (${pdfText}) Tj ET\nendstream endobj`,
+    '5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj',
+  ];
+  let pdfBytes = '%PDF-1.4\n';
+  const offs = [];
+  for (const o of objs) { offs.push(pdfBytes.length); pdfBytes += `${o}\n`; }
+  const xrefStart = pdfBytes.length;
+  pdfBytes += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offs) pdfBytes += `${String(off).padStart(10, '0')} 00000 n \n`;
+  pdfBytes += `trailer<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${xrefStart}\n%%EOF\n`;
+
+  const pdfPath = path.join(tmp, 'readonly.pdf');
+  fs.writeFileSync(pdfPath, pdfBytes, 'latin1');
+  const r3 = await runWorker('redact', [pdfPath]);
+  const roMsg = r3.messages.find((m) => m.kind === 'file');
+  check('只读状态标记为 readonly', roMsg?.status === 'readonly', JSON.stringify(roMsg));
+  check('只读带说明', typeof roMsg?.note === 'string' && roMsg.note.length > 0);
+  check('只读不产生产物', !fs.existsSync(path.join(tmp, 'readonly-redacted')));
+
+  // ── 4b. .xls 现在可写 ────────────────────────────────────────────────────
+  console.log('\n[.xls 可写]');
+  const XLSX = (await import('xlsx')).default;
+  const wsX = XLSX.utils.aoa_to_sheet([['姓名', '电话'], ['张伟', '13800138000']]);
+  const wbX = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wbX, wsX, 'S1');
+  const xlsPath = path.join(tmp, 'payroll.xls');
+  fs.writeFileSync(xlsPath, XLSX.write(wbX, { bookType: 'biff8', type: 'buffer' }));
+
+  const r3b = await runWorker('redact', [xlsPath]);
+  const xlsMsg = r3b.messages.find((m) => m.kind === 'file');
+  check('.xls 状态为 redacted（不再只读）', xlsMsg?.status === 'redacted', JSON.stringify(xlsMsg));
+  const redXls = path.join(tmp, 'payroll-redacted', 'payroll.xls');
+  check('.xls 产物存在', fs.existsSync(redXls));
+  if (fs.existsSync(redXls)) {
+    const back = XLSX.read(fs.readFileSync(redXls), { type: 'buffer' });
+    const flat = XLSX.utils.sheet_to_json(back.Sheets[back.SheetNames[0]], { header: 1 }).flat().join('|');
+    check('.xls 内容已脱敏', !flat.includes('张伟') && flat.includes('⟦PII:PERSON'), flat);
+  }
 
   // ── 5. 批量与失败隔离 ────────────────────────────────────────────────────
   console.log('\n[批量与错误隔离]');

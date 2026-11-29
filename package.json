@@ -10,7 +10,7 @@
   "scripts": {
     "test:engine": "node tests/node/engine-equivalence.mjs",
     "test:normalize": "node tests/normalize-sep.mjs",
-    "test:doc": "node tests/doc/roundtrip.mjs && node tests/doc/ooxml.mjs && node tests/doc/fidelity.mjs && node tests/doc/readonly.mjs",
+    "test:doc": "node tests/doc/roundtrip.mjs && node tests/doc/ooxml.mjs && node tests/doc/xls.mjs && node tests/doc/fidelity.mjs && node tests/doc/readonly.mjs",
     "test:plugin": "node tests/js/plugin_unified.mjs",
     "test:cli": "node tests/cli/integration.mjs",
     "test:gui": "node tests/gui/worker.mjs",
@@ -20,7 +20,8 @@
   "dependencies": {
     "fflate": "^0.8.3",
     "pdfjs-dist": "^6.5.438",
-    "word-extractor": "^1.0.4"
+    "word-extractor": "^1.0.4",
+    "xlsx": "file:vendor/xlsx-0.20.3.tgz"
   },
   "engines": {
     "node": ">=22.5"

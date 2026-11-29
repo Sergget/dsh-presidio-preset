@@ -1,13 +1,12 @@
-// 只读文档格式：.pdf / .doc / .xls
+// 只读文档格式：.pdf / .doc
 //
-// 这些格式只做「识别与报告」，不回写原格式。理由：
+// 这两种格式只做「识别与报告」，不回写原格式。理由：
 //   - .pdf   ：文本层可提取，但要保持版式回写需完整 PDF 重排，风险远大于收益
 //   - .doc   ：Word 97-2003 是 OLE2 复合文档，纯 JS 无可靠写入库
-//   - .xls   ：BIFF8 可写入，但唯一可靠的库（SheetJS 新版）只在官方 CDN 分发，
-//              当前网络不可达（约 4KB/s）；npm 上的 0.18.5 有两个未修复 high 漏洞。
-//              按产品计划 D3 的降级条款，.xls 归入只读。
 //
-// 与 Python 时代口径一致：master 分支 documents.py 的 READ_ONLY_EXTS 就是这三个。
+// `.xls` 曾因 SheetJS CDN 不可达暂列只读；2026-11-29 网络恢复后已改为可读写，
+// 实现见 xls.mjs。Python 时代这三个都是只读（master 分支 documents.py 的
+// READ_ONLY_EXTS），因此 .xls 回写是相对 Python 版的能力增强。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,48 +69,6 @@ export async function extractDoc(filePath) {
 }
 
 /**
- * 提取 .xls（BIFF5/BIFF8）单元格文本。
- *
- * 由于不引入 SheetJS，这里用一个极简的「字符串字面量扫描」：
- * BIFF 的 SST（共享字符串表）里字符串以可见文本形式存在，可低置信度提取用于检测，
- * 但**不保证完整**（加密/压缩的记录读不到）。
- *
- * 明确标注为低置信度：报告里会写清楚提取方式，避免让用户误以为覆盖完整。
- *
- * @param {string} filePath
- * @returns {Promise<TextUnit[]>}
- */
-export async function extractXls(filePath) {
-  const buf = fs.readFileSync(filePath);
-  // BIFF8 文件以 D0CF11E0（OLE2 复合文档签名）开头
-  const isOle2 = buf.length > 8 && buf.readUInt32BE(0) === 0xD0CF11E0;
-  if (!isOle2) {
-    throw new Error('不是有效的 .xls（OLE2）文件');
-  }
-  // 从字节流中提取连续的可读文本片段（UTF-16LE 的中文与 ASCII 混合）
-  const chunks = [];
-  let cur = [];
-  for (let i = 0; i + 1 < buf.length; i += 2) {
-    const code = buf.readUInt16LE(i);
-    const printable = (code >= 0x20 && code <= 0x7E)
-      || (code >= 0x4E00 && code <= 0x9FFF)   // CJK 统一表意文字
-      || (code >= 0x3000 && code <= 0x303F)   // CJK 标点
-      || (code >= 0xFF00 && code <= 0xFFEF);  // 全角字符
-    if (printable) {
-      cur.push(String.fromCharCode(code));
-    } else if (cur.length >= 4) {
-      chunks.push(cur.join(''));
-      cur = [];
-    } else {
-      cur = [];
-    }
-  }
-  if (cur.length >= 4) chunks.push(cur.join(''));
-  const text = chunks.join('\n');
-  return text.trim() ? [{ key: 'xls:scan', text }] : [];
-}
-
-/**
  * 按扩展名分发只读提取。
  * @param {string} filePath
  * @returns {Promise<TextUnit[]>}
@@ -121,7 +78,6 @@ export async function extractReadOnly(filePath) {
   switch (ext) {
     case '.pdf': return extractPdf(filePath);
     case '.doc': return extractDoc(filePath);
-    case '.xls': return extractXls(filePath);
     default: throw new Error(`不是只读格式: ${ext}`);
   }
 }
@@ -130,5 +86,4 @@ export async function extractReadOnly(filePath) {
 export const READ_ONLY_NOTES = {
   '.pdf': '仅文本层；扫描件（图片型 PDF）无法提取，需先 OCR',
   '.doc': '仅正文；页眉页脚/批注/文本框可能读不到',
-  '.xls': '低置信度字符串扫描；可能漏检，建议转存为 .xlsx 后再处理',
 };

@@ -32,6 +32,7 @@ import { extractTextUnits, writeTextUnits } from './text.mjs';
 import {
   extractDocx, writeDocx, extractXlsx, writeXlsx, extractPptx, writePptx,
 } from './ooxml.mjs';
+import { extractXls, writeXls } from './xls.mjs';
 import { extractReadOnly, READ_ONLY_NOTES } from './readonly.mjs';
 
 export { READ_ONLY_NOTES };
@@ -51,6 +52,8 @@ const HANDLERS = {
   '.docx': (p) => extractDocx(p).units,
   '.xlsx': (p) => extractXlsx(p).units,
   '.pptx': (p) => extractPptx(p).units,
+  // BIFF8：SheetJS 整簿读写（二进制记录流无法原位替换单点）
+  '.xls': extractXls,
 };
 
 const WRITERS = {
@@ -66,10 +69,11 @@ const WRITERS = {
   '.docx': writeDocx,
   '.xlsx': writeXlsx,
   '.pptx': writePptx,
+  '.xls': writeXls,
 };
 
 export const WRITABLE_EXTS = Object.keys(HANDLERS).sort();
-export const READ_ONLY_EXTS = ['.pdf', '.doc', '.xls'];
+export const READ_ONLY_EXTS = ['.pdf', '.doc'];
 
 /**
  * 判断某扩展名能否回写。
