@@ -41,12 +41,16 @@ export function outputPathFor(file, suffix, outDir = null, baseDir = null) {
   const ext = path.extname(file);
   let stem = path.basename(file, ext);
   let base = path.dirname(file);
+  // 目录名与文件名可能各自带 -redacted，需要分别记录剥离结果：
+  //   dirStem  用于生成 <dirStem>-restored/ 目录
+  //   stem     用于生成目录内的文件名
+  let dirStem = null;
 
   if (suffix === 'restored') {
     const parent = path.basename(base);
     if (parent.endsWith('-redacted')) {
       base = path.dirname(base);
-      stem = parent.slice(0, -'-redacted'.length);
+      dirStem = parent.slice(0, -'-redacted'.length);
     } else if (stem.endsWith('-redacted')) {
       stem = stem.slice(0, -'-redacted'.length);
     }
@@ -58,7 +62,11 @@ export function outputPathFor(file, suffix, outDir = null, baseDir = null) {
     const dir = rel && rel !== '.' ? path.join(outDir, rel) : outDir;
     return path.join(dir, `${stem}-${suffix}${ext}`);
   }
-  return path.join(base, `${stem}-${suffix}`, path.basename(file));
+  // 默认布局：<dirStem 或 stem>-<suffix>/<stem><ext>
+  // 两者可能不同：输入 a-redacted/a.txt → a-restored/a.txt
+  //              输入 z-redacted.txt    → z-restored/z.txt
+  const dirName = `${dirStem ?? stem}-${suffix}`;
+  return path.join(base, dirName, `${stem}${ext}`);
 }
 
 /**
