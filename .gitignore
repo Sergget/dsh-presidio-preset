@@ -49,3 +49,10 @@ cordis.patch.yml.installed
 
 # NER 探针的模型文件（约 100MB，不入库）
 .ner-probe/
+
+# GUI 诊断临时文件
+.gui-probe.log
+.gui-run.log*
+.p.log
+.p.err
+.probe/

@@ -5,6 +5,10 @@
   "type": "module",
   "private": true,
   "main": "./src/main/index.mjs",
+  "scripts": {
+    "start": "electron --no-sandbox --disable-gpu --disable-gpu-compositing --disable-gpu-sandbox --in-process-gpu --disable-software-rasterizer .",
+    "start:plain": "electron ."
+  },
   "dependencies": {
     "@dsh-pii/core": "*"
   },
