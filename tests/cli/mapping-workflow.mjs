@@ -151,6 +151,75 @@ try {
   const r7 = run(['restore', modelOut, '--mapping', path.join(tmp, '不存在.csv')]);
   check('报错退出', r7.code !== 0);
   check('提示路径不存在', /不存在/.test(r7.stderr), r7.stderr);
+
+  // ── 8. 跨批次重号：必须跳过而不是猜错人 ────────────────────────────────
+  // 每次脱敏的占位符都从 0001 开始，两批合并后同一占位符会指向不同原文。
+  // 这里断言「宁可留占位符，也不能把 A 的原文填进 B 的文件」。
+  console.log('\n[8] 跨批次重号不猜错原文');
+  const d8 = path.join(tmp, '两批');
+  const s8a = path.join(d8, '批A');
+  const s8b = path.join(d8, '批B');
+  const o8 = path.join(d8, '输出');
+  fs.mkdirSync(s8a, { recursive: true });
+  fs.mkdirSync(s8b, { recursive: true });
+  fs.writeFileSync(path.join(s8a, 'a.txt'), '甲方 13800138000。\n', 'utf8');
+  fs.writeFileSync(path.join(s8b, 'b.txt'), '乙方 13900139000。\n', 'utf8');
+  run(['redact', s8a, '-o', o8]);
+  run(['redact', s8b, '-o', o8]);
+  // 模拟模型把 b 的产物改名搬到别处
+  const m8 = path.join(d8, '模型输出');
+  fs.mkdirSync(m8, { recursive: true });
+  const bOut = path.join(m8, '重要.txt');
+  fs.writeFileSync(bOut, fs.readFileSync(path.join(o8, 'b-redacted.txt'), 'utf8'), 'utf8');
+  const r8 = run(['restore', bOut, '--mapping', path.join(o8, '.pii-mappings')]);
+  const got8 = fs.readFileSync(path.join(m8, '重要-restored', '重要.txt'), 'utf8');
+  check('不把另一批的原文填进来', !got8.includes('13800138000'), got8);
+  check('占位符原样保留', got8.includes('⟦PII:PHONE_NUMBER:0001⟧'), got8);
+  check('提示有占位符未还原', /没有在映射里找到|未还原|原样保留/.test(r8.stdout), r8.stdout.slice(-300));
+  check('提示说明冲突原因', /重号|指向不同原文/.test(r8.stdout), r8.stdout.slice(-400));
+
+  // 指定单个批次文件就能正确还原——这是冲突提示里给出的处置办法。
+  // 按索引里的产物名定位 b 那一批，不靠文件名排序（批次名带 -2 后缀时排序会变）。
+  const setDir8 = path.join(o8, '.pii-mappings');
+  const bBatch = fs.readdirSync(setDir8)
+    .filter((n) => n.endsWith('.index.json'))
+    .map((n) => JSON.parse(fs.readFileSync(path.join(setDir8, n), 'utf8')))
+    .find((idx) => idx.files.some((f) => f.output.endsWith('b-redacted.txt')));
+  check('索引能定位 b 的批次', Boolean(bBatch), JSON.stringify(bBatch));
+  const r8b = run(['restore', bOut, '--mapping', path.join(setDir8, `${bBatch.batch}.csv`)]);
+  check('指定单批次后退回码 0', r8b.code === 0, r8b.stderr);
+  const got8b = fs.readFileSync(path.join(m8, '重要-restored', '重要.txt'), 'utf8');
+  check('指定单批次后还原正确', /13900139000/.test(got8b), got8b);
+
+  // ── 9. 映射库不能被当成输入再处理一遍 ──────────────────────────────────
+  // 否则会把明文原文当正文"My 脱敏"，还生成 xxx.mapping.csv.mapping.csv 套娃。
+  console.log('\n[9] 映射库不参与输入展开');
+  const r9 = run(['redact', o8]);
+  check('不处理 .pii-mappings 里的 csv', !/\.pii-mappings/i.test(r9.stdout), r9.stdout.slice(0, 300));
+  check('不处理 .mapping.csv', !/\.mapping\.csv/.test(r9.stdout), r9.stdout.slice(0, 300));
+
+  // ── 10. 覆盖写回也必须进批次映射库 ─────────────────────────────────────
+  // 覆盖后文件名不变，但交给大模型后路径照样会变，没有批次库就还原不了。
+  console.log('\n[10] 覆盖写回也写批次映射库');
+  const d10 = path.join(tmp, '覆盖');
+  fs.mkdirSync(d10, { recursive: true });
+  const f10 = path.join(d10, 'x.txt');
+  fs.writeFileSync(f10, '联系人 13700137000。\n', 'utf8');
+  const r10 = run(['redact', f10, '--overwrite', '--force']);
+  check('覆盖成功', r10.code === 0, r10.stderr);
+  check('生成批次映射库', /批次映射库/.test(r10.stdout), r10.stdout.slice(-300));
+  const setDir10 = path.join(d10, '.pii-mappings');
+  check('批次库目录存在', fs.existsSync(setDir10));
+  if (fs.existsSync(setDir10)) {
+    const csvs10 = fs.readdirSync(setDir10).filter((n) => n.endsWith('.csv'));
+    check('批次库内有映射', csvs10.length === 1, JSON.stringify(csvs10));
+    // 覆盖后的文件改名搬走后仍能用批次库还原
+    const moved = path.join(d10, '已改名.txt');
+    fs.renameSync(f10, moved);
+    const r10b = run(['restore', moved, '--mapping', setDir10]);
+    check('覆盖产物改名后可还原', /13700137000/.test(fs.readFileSync(path.join(d10, '已改名-restored', '已改名.txt'), 'utf8')),
+      r10b.stderr + r10b.stdout.slice(-200));
+  }
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

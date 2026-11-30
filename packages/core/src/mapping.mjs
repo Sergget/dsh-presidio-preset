@@ -38,6 +38,10 @@ export function placeholderType(ph) {
 
 /**
  * 解析一行 CSV（支持双引号与内部 "" 转义）。
+ *
+ * 注意：本函数**不跨行**。字段内含换行时必须用 parseMapping/parseCsvRecords，
+ * 它们按字符流解析整段文本，不会在引号内断开。
+ *
  * @param {string} line
  * @returns {string[]}
  */
@@ -63,6 +67,44 @@ export function parseCsvLine(line) {
 }
 
 /**
+ * 按字符流解析整段 CSV 文本，正确处理**引号内的换行**。
+ *
+ * 为什么不能用 split(/\r?\n/) + parseCsvLine：原文里含换行（多行地址、
+ * 带格式的公文段落）时，serializeMapping 会把它写成带引号的跨行字段，
+ * 按行切分会把它截断成两行，还原出残缺原文。
+ *
+ * @param {string} text
+ * @returns {string[][]} 行 → 单元格
+ */
+export function parseCsvRecords(text) {
+  const s = String(text).replace(/^﻿/, '');
+  const rows = [];
+  let row = [];
+  let cur = '';
+  let q = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) {
+      if (ch === '"') {
+        if (s[i + 1] === '"') { cur += '"'; i++; } else q = false;
+      } else cur += ch;
+      continue;
+    }
+    if (ch === '"') { q = true; continue; }
+    if (ch === ',') { row.push(cur); cur = ''; continue; }
+    if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && s[i + 1] === '\n') i++;
+      row.push(cur); rows.push(row); row = []; cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  // 丢弃完全空白的行（尾部换行会产生一行 ['']）
+  return rows.filter((r) => r.some((c) => c !== ''));
+}
+
+/**
  * 把映射行序列化为 CSV 文本（含 BOM，Excel 可直接打开）。
  * @param {Array<{placeholder: string, original: string}>} rows
  * @returns {string}
@@ -81,12 +123,12 @@ export function serializeMapping(rows) {
  * @returns {Map<string, string>}
  */
 export function parseMapping(text) {
-  const lines = String(text).replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
+  const rows = parseCsvRecords(text);
   const map = new Map();
   // 首行是表头；若首行不像表头（没有 placeholder 字样）也按数据读，容错
-  const start = lines.length && /placeholder/i.test(lines[0]) ? 1 : 0;
-  for (const line of lines.slice(start)) {
-    const [, , ph, orig] = parseCsvLine(line);
+  const start = rows.length && rows[0].some((c) => /placeholder/i.test(c)) ? 1 : 0;
+  for (const r of rows.slice(start)) {
+    const [, , ph, orig] = r;
     if (ph) map.set(ph, orig ?? '');
   }
   return map;
@@ -107,6 +149,29 @@ export function writeMappingCsv(outPath, rows) {
 }
 
 /**
+ * 生成一个不会与已有文件冲突的批次名。
+ *
+ * 为什么需要：批次名原本是精确到秒的时间戳，同一秒内跑两次脱敏（脚本批处理、
+ * CI、连续两条命令）就会命中同名文件，**后一批静默覆盖前一批的映射**，
+ * 前一批产物从此无法还原。这里在重名时追加 -2、-3 递增后缀，绝不覆盖。
+ *
+ * @param {string} dir 映射库目录
+ * @param {string} base 期望的批次名（通常为时间戳）
+ * @returns {string} 可用的批次名
+ */
+export function uniqueBatchName(dir, base) {
+  const taken = (name) => fs.existsSync(path.join(dir, `${name}.csv`))
+    || fs.existsSync(path.join(dir, `${name}.index.json`));
+  if (!taken(base)) return base;
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${base}-${i}`;
+    if (!taken(candidate)) return candidate;
+  }
+  // 极端情况下用随机后缀兜底，保证一定不覆盖
+  return `${base}-${Date.now().toString(36)}`;
+}
+
+/**
  * 写目录级映射集合：在 rootDir/.pii-mappings/ 下按批次汇总。
  *
  * 用途：一次脱敏处理「一批文件 / 一个目录」时，产出一个汇总映射，
@@ -115,31 +180,39 @@ export function writeMappingCsv(outPath, rows) {
  * @param {string} rootDir 批次根目录
  * @param {string} batchName 批次名（通常用时间戳）
  * @param {Array<{file: string, source: string, placeholder: string, original: string}>} records
- * @returns {{dir: string, file: string, indexPath: string}|null}
+ * @returns {{dir: string, file: string, indexPath: string, batch: string}|null}
  */
 export function writeMappingSet(rootDir, batchName, records) {
   if (!records.length) return null;
   const dir = path.join(rootDir, MAPPING_DIR_NAME);
   fs.mkdirSync(dir, { recursive: true });
 
+  // 批次名去重：同名会静默覆盖上一批的映射，导致那批产物永久无法还原
+  const batch = uniqueBatchName(dir, batchName);
+
   // 1. 汇总 CSV：所有文件的映射合一（占位符本身全局唯一，直接合并即可）
-  const csvPath = path.join(dir, `${batchName}.csv`);
+  const csvPath = path.join(dir, `${batch}.csv`);
   fs.writeFileSync(csvPath, serializeMapping(records), 'utf8');
 
   // 2. 索引 JSON：记录这次处理了哪些源文件、各自产出在哪
+  //    先按 file 归并计数（O(n)），再生成 files 数组；
+  //    旧写法在 map 回调里对每个 file 全量 filter，是 O(n²)。
+  const perFile = new Map();
+  for (const r of records) {
+    const cur = perFile.get(r.file);
+    if (cur) cur.count++;
+    else perFile.set(r.file, { source: r.source, output: r.file, count: 1 });
+  }
   const index = {
-    batch: batchName,
+    batch,
     createdAt: new Date().toISOString(),
     rootDir,
-    files: [...new Map(records.map((r) => [
-      r.file,
-      { source: r.source, output: r.file, count: records.filter((x) => x.file === r.file).length },
-    ])).values()],
+    files: [...perFile.values()],
   };
-  const indexPath = path.join(dir, `${batchName}.index.json`);
+  const indexPath = path.join(dir, `${batch}.index.json`);
   fs.writeFileSync(indexPath, JSON.stringify(index, null, 2), 'utf8');
 
-  return { dir, file: csvPath, indexPath };
+  return { dir, file: csvPath, indexPath, batch };
 }
 
 /**
@@ -167,8 +240,12 @@ export function readMappingCsv(csvPath) {
  */
 export function collectMappingsInDir(dir) {
   const map = new Map();
+  // 冲突详情：占位符 → 出现过的不同原文（带来源）。还原时这类占位符不能猜，
+  // 猜错就是把 A 的姓名填进 B 的文件，比"没还原"严重得多。
+  const conflictDetails = new Map();
+  // 每个占位符的**首个**来源文件，用于冲突详情里回溯"这份原文来自哪"
+  const firstSource = new Map();
   const sources = [];
-  let conflicts = 0;
 
   const csvFiles = [];
   const walk = (d, depth = 0) => {
@@ -195,11 +272,23 @@ export function collectMappingsInDir(dir) {
     try { m = readMappingCsv(f); } catch { continue; }
     sources.push(f);
     for (const [k, v] of m) {
-      if (map.has(k) && map.get(k) !== v) conflicts++;
-      if (!map.has(k)) map.set(k, v);
+      if (!map.has(k)) {
+        map.set(k, v);
+        firstSource.set(k, f);
+      } else if (map.get(k) !== v) {
+        if (!conflictDetails.has(k)) {
+          conflictDetails.set(k, [{ source: firstSource.get(k), original: map.get(k) }]);
+        }
+        conflictDetails.get(k).push({ source: f, original: v });
+      }
     }
   }
-  return { map, sources, conflicts };
+
+  // 有冲突的占位符从合并结果里剔除：宁可留占位符，也不能填错原文。
+  // 调用方通过 conflicts > 0 与 conflictDetails 提示用户指定单个批次。
+  for (const k of conflictDetails.keys()) map.delete(k);
+
+  return { map, sources, conflicts: conflictDetails.size, conflictDetails };
 }
 
 /**
@@ -221,17 +310,20 @@ export function resolveMapping(file, explicit = null) {
     if (!st) throw new Error(`指定的映射路径不存在: ${explicit}`);
     if (st.isDirectory()) {
       const r = collectMappingsInDir(explicit);
-      if (!r.map.size) throw new Error(`目录内没有找到映射文件: ${explicit}`);
+      if (!r.map.size && !r.conflicts) throw new Error(`目录内没有找到映射文件: ${explicit}`);
       return { ...r, via: 'explicit-dir' };
     }
     const map = readMappingCsv(explicit);
-    return { map, sources: [explicit], conflicts: 0, via: 'explicit-file' };
+    return { map, sources: [explicit], conflicts: 0, conflictDetails: new Map(), via: 'explicit-file' };
   }
 
   // 2. 产物旁边
   const sibling = `${file}.mapping.csv`;
   if (fs.existsSync(sibling)) {
-    return { map: readMappingCsv(sibling), sources: [sibling], conflicts: 0, via: 'sibling' };
+    return {
+      map: readMappingCsv(sibling), sources: [sibling],
+      conflicts: 0, conflictDetails: new Map(), via: 'sibling',
+    };
   }
 
   // 3. 向上找 .pii-mappings（最多 5 层）
@@ -240,7 +332,9 @@ export function resolveMapping(file, explicit = null) {
     const candidate = path.join(dir, MAPPING_DIR_NAME);
     if (fs.existsSync(candidate)) {
       const r = collectMappingsInDir(candidate);
-      if (r.map.size) return { ...r, via: 'ancestor-set' };
+      // 有冲突时 map 可能为空，但这不是"没找到映射"——必须把冲突信息
+      // 交给调用方提示用户，否则用户只会看到一句误导性的"未找到"。
+      if (r.map.size || r.conflicts) return { ...r, via: 'ancestor-set' };
     }
     const up = path.dirname(dir);
     if (up === dir) break;
@@ -252,6 +346,10 @@ export function resolveMapping(file, explicit = null) {
 
 /**
  * 用映射还原文本。
+ *
+ * 未命中映射的占位符**原样保留**——这比猜一个原文安全。
+ * 调用方可通过 n < 出现次数 判断有占位符没还原。
+ *
  * @param {string} text
  * @param {Map<string,string>} map
  * @returns {{text: string, n: number}}
@@ -265,6 +363,28 @@ export function restoreWithMap(text, map) {
     return orig;
   });
   return { text: out, n };
+}
+
+/**
+ * 统计文本里的占位符，以及其中有多少能在给定映射里找到。
+ *
+ * 用途：还原后提示「N 个占位符没有对应映射」——多批次映射库合并时
+ * 冲突占位符会被剔除，用户需要知道这些没还原。
+ *
+ * @param {string} text
+ * @param {Map<string,string>} map
+ * @returns {{total: number, resolved: number, missing: string[]}}
+ */
+export function inspectPlaceholders(text, map) {
+  const missing = [];
+  let total = 0;
+  let resolved = 0;
+  for (const m of String(text).matchAll(PH_RE)) {
+    total++;
+    if (map.has(m[0])) resolved++;
+    else if (!missing.includes(m[0])) missing.push(m[0]);
+  }
+  return { total, resolved, missing };
 }
 
 /**

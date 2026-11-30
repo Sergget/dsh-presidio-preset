@@ -20,7 +20,7 @@ import {
 } from '@dsh-pii/core/io';
 import {
   writeMappingCsv, readMappingCsv, restoreWithMap, resolveMapping,
-  writeMappingSet, MAPPING_DIR_NAME,
+  writeMappingSet, inspectPlaceholders, MAPPING_DIR_NAME,
 } from '@dsh-pii/core/mapping';
 
 const EXIT = { OK: 0, FAIL: 1, USAGE: 2, UNSUPPORTED: 3 };
@@ -88,6 +88,11 @@ function parseArgs(argv) {
 
 /**
  * 递归展开目录为文件列表。只收已知扩展名，跳过输出目录。
+ *
+ * 过滤只在**目录展开**时生效：目录里混着 .exe/.zip 之类很常见，统统报错
+ * 毫无意义。但用户**显式指定**的文件一律原样保留，让下游照常报
+ * "不支持的格式"——静默跳过用户点名要处理的文件，退出码却是 0，比报错更糟。
+ *
  * @param {string[]} inputs
  * @returns {string[]}
  */
@@ -101,15 +106,21 @@ function expandInputs(inputs) {
       for (const name of fs.readdirSync(p)) {
         // 跳过本工具自己的输出目录，避免把产物再处理一遍
         if (/(^|-)(redacted|restored)$/.test(name)) continue;
+        // 跳过映射库目录与映射文件：它们是钥匙，不是待脱敏的正文。
+        // 不跳过会把明文原文当输入再"脱敏"一遍，既浪费又生成一堆
+        // xxx.mapping.csv.mapping.csv 套娃产物。
+        if (name === MAPPING_DIR_NAME) continue;
         walk(path.join(p, name));
       }
       return;
     }
+    if (p.endsWith('.mapping.csv')) return;
     if (SUPPORTED.has(path.extname(p).toLowerCase())) out.push(p);
   };
   for (const i of inputs) {
     if (!fs.existsSync(i)) throw new Error(`输入不存在: ${i}`);
-    walk(i);
+    if (fs.statSync(i).isDirectory()) walk(i);
+    else out.push(i);   // 显式文件：不过滤，让下游判定并给出退出码
   }
   return out;
 }
@@ -178,10 +189,26 @@ async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords)
       for (const u of units) {
         const { text, n } = restoreWithMap(u.text, map);
         if (n) { unitMap.set(u.key, text); res.restored += n; }
+        // 统计没还原的占位符：多批次映射库合并时冲突项会被剔除，
+        // 必须告诉用户"这几个还原不了"，否则会以为还原完整了。
+        const insp = inspectPlaceholders(u.text, map);
+        res.placeholdersTotal = (res.placeholdersTotal || 0) + insp.total;
+        if (insp.missing.length) {
+          res.unresolved = res.unresolved || [];
+          for (const ph of insp.missing) {
+            if (!res.unresolved.includes(ph)) res.unresolved.push(ph);
+          }
+        }
       }
       res.mappingUsed = found.sources.join(', ');
       res.mappingVia = found.via;
-      if (found.conflicts) res.mappingConflicts = found.conflicts;
+      if (found.conflicts) {
+        res.mappingConflicts = found.conflicts;
+        res.conflictDetails = [...(found.conflictDetails || new Map())].map(([ph, list]) => ({
+          placeholder: ph,
+          candidates: list.map((c) => ({ source: c.source, original: c.original })),
+        }));
+      }
     }
 
     // 输出目录用过去分词（-redacted / -restored），而不是命令名。
@@ -199,6 +226,9 @@ async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords)
       // 这样 restore 的 findMappingFor 能直接找到，无需特殊分支。
       if (mode === 'redact' && mappingRows.length) {
         res.mappingFile = writeMappingCsv(file, mappingRows);
+        // 覆盖模式同样要进批次映射库：用户覆盖写回后把文件交给大模型，
+        // 输出路径照样会变，没有批次库就没法还原。
+        for (const r of mappingRows) batchRecords.push({ file, source: file, ...r });
       }
       res.ok = true;
       return res;
@@ -332,6 +362,35 @@ async function main() {
       '\n⚠ 已生成映射文件（含明文原文，等同还原钥匙）：\n'
       + withMapping.map((r) => `    ${r.mappingFile}`).join('\n')
       + '\n  对外只发脱敏产物，切勿把 .mapping.csv 一起发出去。\n',
+    );
+  }
+
+  // 还原侧的两类警示：没还原的占位符、跨批次冲突。
+  // 两者都必须在**有失败风险但退出码为 0** 时明确告知，否则用户会以为还原完好。
+  const withUnresolved = results.filter((r) => r.unresolved && r.unresolved.length);
+  if (withUnresolved.length) {
+    const total = withUnresolved.reduce((s, r) => s + r.unresolved.length, 0);
+    process.stdout.write(
+      `\n⚠ 有 ${total} 种占位符没有在映射里找到对应原文，已原样保留未替换：\n`
+      + withUnresolved.map((r) => `    ${r.file}: ${r.unresolved.slice(0, 5).join(' ')}`
+        + `${r.unresolved.length > 5 ? ` …（共 ${r.unresolved.length} 种）` : ''}`).join('\n')
+      + '\n  常见原因：该文件用了别的批次的映射；或大模型改坏了占位符格式。\n'
+      + '  可用 --mapping 指定正确的映射文件/目录后重试。\n',
+    );
+  }
+
+  const withConflicts = results.filter((r) => r.mappingConflicts);
+  if (withConflicts.length) {
+    const n = withConflicts.reduce((s, r) => s + r.mappingConflicts, 0);
+    process.stdout.write(
+      `\n⚠ 映射来源之间有 ${n} 个占位符指向不同原文，已跳过不还原：\n`
+      + withConflicts.slice(0, 3).flatMap((r) => (r.conflictDetails || []).slice(0, 3).map((c) =>
+        `    ${c.placeholder}\n`
+        + c.candidates.map((x) => `      ${x.original}  ← ${path.basename(x.source)}`).join('\n')))
+        .join('\n')
+      + '\n  原因：不同批次的占位符编号各自从 0001 开始，合并后会重号。\n'
+      + '  处置：用 --mapping 指向**这一次**脱敏产生的那个 .csv，不要指向整个 .pii-mappings 目录。\n'
+      + '  宁可留占位符也不猜——猜错会把别人的原文填进来。\n',
     );
   }
 

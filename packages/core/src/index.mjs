@@ -19,9 +19,9 @@ export {
 } from './io.mjs';
 export {
   MAPPING_DIR_NAME, MAPPING_HEADER,
-  mappingPathFor, writeMappingCsv, readMappingCsv, writeMappingSet,
+  mappingPathFor, writeMappingCsv, readMappingCsv, writeMappingSet, uniqueBatchName,
   collectMappingsInDir, resolveMapping, findMappingFor, restoreWithMap,
-  serializeMapping, parseMapping,
+  inspectPlaceholders, serializeMapping, parseMapping,
 } from './mapping.mjs';
 
 // 默认导出保留 Engine，兼容 `import Engine from '@dsh-pii/core'` 的写法

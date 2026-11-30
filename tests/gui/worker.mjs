@@ -200,6 +200,79 @@ try {
   check('overwrite: 还原成功', r7.summary?.ok === 1, JSON.stringify(r7.summary?.errors));
   const back = fs.readFileSync(s3, 'utf8');
   check('overwrite: 还原后逐字回到原文', back.includes('王建国') && back.includes('13700137000'), back);
+
+  // ── 8. 目录输入必须被展开 ────────────────────────────────────────────────
+  // GUI 允许用户点「选择文件夹」或拖入文件夹。worker 若不展开目录，
+  // path.extname(dir) 是空串，整个目录会被判成"不支持的格式"而失败。
+  console.log('\n[目录输入]');
+  const d8 = path.join(tmp, 'dir-input');
+  fs.mkdirSync(path.join(d8, 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(d8, 'a.txt'), '赵六 13600136000\n', 'utf8');
+  fs.writeFileSync(path.join(d8, 'sub', 'b.txt'), '钱七 13500135000\n', 'utf8');
+  const r8 = await runWorker('redact', [d8]);
+  check('目录输入不报错', r8.summary?.failed === 0, JSON.stringify(r8.summary?.errors));
+  check('目录内两个文件都被处理', r8.summary?.total === 2, `total=${r8.summary?.total}`);
+  check('子目录产物存在', fs.existsSync(path.join(d8, 'sub', 'b-redacted', 'b.txt')));
+
+  // 用户显式点名的文件即使格式不支持，也要如实报错而不是静默跳过
+  const badFile = path.join(tmp, 'weird.xyz');
+  fs.writeFileSync(badFile, 'x', 'utf8');
+  const r8b = await runWorker('redact', [badFile]);
+  check('显式不支持格式仍报失败', r8b.summary?.failed === 1, `failed=${r8b.summary?.failed}`);
+
+  // 目录里混着的不相关文件应被跳过，不算失败
+  fs.writeFileSync(path.join(d8, 'note.exe'), 'MZ', 'utf8');
+  const r8c = await runWorker('redact', [d8]);
+  check('目录内无关文件被跳过', r8c.summary?.failed === 0, JSON.stringify(r8c.summary?.errors));
+
+  // ── 9. 逐文件还原计数（不能用累计值） ──────────────────────────────────
+  console.log('\n[逐文件还原计数]');
+  const d9 = path.join(tmp, 'count');
+  fs.mkdirSync(d9, { recursive: true });
+  const c9a = path.join(d9, 'c1.txt');
+  const c9b = path.join(d9, 'c2.txt');
+  fs.writeFileSync(c9a, '孙八 13400134000\n', 'utf8');
+  fs.writeFileSync(c9b, '周九 13300133000\n', 'utf8');
+  await runWorker('redact', [c9a, c9b]);
+  const r9 = await runWorker('restore', [
+    path.join(d9, 'c1-redacted', 'c1.txt'),
+    path.join(d9, 'c2-redacted', 'c2.txt'),
+  ]);
+  const perFile9 = r9.messages.filter((m) => m.kind === 'file');
+  check('每个文件各还原 1 处',
+    perFile9.length === 2 && perFile9.every((m) => m.restored === 1),
+    perFile9.map((m) => `${m.file}:${m.restored}`).join(', '));
+  check('汇总计数为 2', r9.summary?.restored === 2, `restored=${r9.summary?.restored}`);
+
+  // ── 10. 多批次映射库要合并，不能只读第一份 ─────────────────────────────
+  // 两批用**不同类型**的实体，占位符编号不会撞车，只验证"合并读取"这一点。
+  // （同类型重号的场景由 CLI 侧 [8] 覆盖：那种情况必须跳过而不是猜。）
+  console.log('\n[多批次映射合并]');
+  const d10 = path.join(tmp, 'multi');
+  const s10a = path.join(d10, 'A');
+  const s10b = path.join(d10, 'B');
+  fs.mkdirSync(s10a, { recursive: true });
+  fs.mkdirSync(s10b, { recursive: true });
+  fs.writeFileSync(path.join(s10a, 'm1.txt'), '甲 13200132000\n', 'utf8');
+  fs.writeFileSync(path.join(s10b, 'm2.txt'), '身份证 110101199001011234\n', 'utf8');
+  await runWorker('redact', [path.join(s10a, 'm1.txt')]);
+  await runWorker('redact', [path.join(s10b, 'm2.txt')]);
+  // 把 B 的产物改名放进 A 的产物目录，靠祖先 .pii-mappings 自动发现
+  const merged = path.join(s10a, '从模型来.txt');
+  fs.writeFileSync(merged, fs.readFileSync(path.join(s10b, 'm2-redacted', 'm2.txt'), 'utf8'), 'utf8');
+  const mergeDir = path.join(s10a, '.pii-mappings');
+  fs.mkdirSync(mergeDir, { recursive: true });
+  for (const src of [
+    path.join(s10a, 'm1-redacted', 'm1.txt.mapping.csv'),
+    path.join(s10b, 'm2-redacted', 'm2.txt.mapping.csv'),
+  ]) {
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(mergeDir, `${path.basename(path.dirname(src))}.csv`));
+  }
+  const r10 = await runWorker('restore', [merged]);
+  const out10 = fs.readFileSync(path.join(s10a, '从模型来-restored', '从模型来.txt'), 'utf8');
+  check('合并多批次后能还原', /110101199001011234/.test(out10), out10);
+  check('无未还原占位符', r10.messages.filter((m) => m.kind === 'file').every((m) => !m.unresolved?.length),
+    JSON.stringify(r10.messages.filter((m) => m.kind === 'file').map((m) => m.unresolved)));
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

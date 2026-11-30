@@ -9,6 +9,7 @@ import path from 'node:path';
 import { extractUnits, writeUnits, READ_ONLY_EXTS } from '../../packages/core/src/documents/index.mjs';
 import { parseCsvLine } from '../../packages/core/src/documents/text.mjs';
 import { Engine } from '../../packages/core/src/index.mjs';
+import { serializeMapping, parseMapping } from '../../packages/core/src/mapping.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..');
 const CORE_RULES = path.join(REPO, 'packages', 'core', 'rule_libraries', 'extended-fields.json');
@@ -109,6 +110,29 @@ try {
   for (const ext of READ_ONLY_EXTS) {
     check(`${ext} 标记为只读`, READ_ONLY_EXTS.includes(ext));
   }
+
+  // ── 映射 CSV 的编解码边界 ────────────────────────────────────────────────
+  // 原文可能含逗号、双引号、换行（多行地址/公文段落）。这些值会被
+  // serializeMapping 写成带引号的跨行字段，按行切分解析会把它截断，
+  // 还原出残缺原文——属于"看起来还原成功、实际内容已经错"的静默故障。
+  console.log('\n--- 映射 CSV 编解码 ---');
+  const tricky = [
+    '普通姓名',
+    '带,逗号的值',
+    '带"双引号"的值',
+    '第一行\n第二行',
+    '北京市朝阳区\r\n建国路 88 号',
+    '混合,"引号"\n与换行',
+  ];
+  const rows = tricky.map((orig, i) => ({ placeholder: `⟦PII:LOCATION:${String(i + 1).padStart(4, '0')}⟧`, original: orig }));
+  const csv = serializeMapping(rows);
+  const parsed = parseMapping(csv);
+  for (const r of rows) {
+    check(`映射往返: ${JSON.stringify(r.original).slice(0, 24)}`,
+      parsed.get(r.placeholder) === r.original,
+      `got=${JSON.stringify(parsed.get(r.placeholder))}`);
+  }
+  check('映射条目数正确', parsed.size === rows.length, `size=${parsed.size}`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

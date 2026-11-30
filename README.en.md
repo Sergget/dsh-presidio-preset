@@ -139,12 +139,23 @@ Restore resolves mappings from three sources, in priority order:
 | Sibling | automatic, `<output>.mapping.csv` | Ordinary single-file case |
 | Ancestor | automatic, `.pii-mappings/` up to 5 levels up | Output kept near the run dir |
 
-Multiple sources are merged (placeholders are globally unique); conflicts are counted
-and reported.
+Multiple batches are merged when read — but see the warning below.
 
+> ⚠️ **Do not point `--mapping` at a whole `.pii-mappings/` directory when restoring
+> files from different runs.** Each run numbers its placeholders from `0001`, so the
+> same placeholder can map to different originals across batches. When that happens the
+> tool **skips the conflicting entries, leaves the placeholder in place, and prints the
+> conflict details** — deliberately. Leaving a placeholder for you to check by hand is
+> always better than guessing, because guessing means writing person A's name into
+> person B's document. Point `--mapping` at the single `.csv` produced by *that* run
+> instead; use the `.index.json` output names to identify which one.
+>
 > ⚠️ Mapping files contain the **original plaintext** and are equivalent to a
 > decryption key. Send only the redacted output — never ship `.mapping.csv` or
 > `.pii-mappings/` with it.
+
+`--overwrite` also writes a batch mapping library (into `.pii-mappings/` next to the
+original file), because overwritten files still change paths once a model touches them.
 
 Supported formats:
 

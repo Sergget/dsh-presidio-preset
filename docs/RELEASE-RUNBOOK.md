@@ -38,7 +38,7 @@ node tests/node/engine-equivalence.mjs      # EQUIVALENCE: 57/57, ALL_GOLDEN_MAT
 node tests/normalize-sep.mjs                # 18 项：实体插值要吞、两实体相邻不吞
 
 # 1.2 文档层
-node tests/doc/roundtrip.mjs                # 75 项：8 种纯文本格式往返
+node tests/doc/roundtrip.mjs                # 81 项：8 种纯文本格式往返 + 映射 CSV 编解码
 node tests/doc/ooxml.mjs                    # 33 项：docx/xlsx/pptx + run 拆分
 node tests/doc/fidelity.mjs                 # 15 项：样式/结构/段落数不变
 node tests/doc/xls.mjs                      # 25 项：.xls 读写往返（含公式限制）
@@ -49,8 +49,8 @@ node tests/perf.mjs                         # PERF 4 passed：防 O(n²) 回归
 
 # 1.3 CLI 与 GUI
 node tests/cli/integration.mjs              # 56 项：往返、批量、三种输出模式、退出码
-node tests/cli/mapping-workflow.mjs         # 25 项：脱敏→大模型改名换目录→还原
-node tests/gui/worker.mjs                   # 38 项：GUI 业务逻辑（含三种输出模式）
+node tests/cli/mapping-workflow.mjs         # 39 项：大模型改名换目录→还原、跨批次重号、覆盖写回
+node tests/gui/worker.mjs                   # 47 项：GUI 业务逻辑（含目录输入、逐文件计数）
 
 # 1.4 插件层与引擎内其余测试
 node tests/node/extended-fields.mjs         # NODE_EXTENDED_FIELDS_PASS 12

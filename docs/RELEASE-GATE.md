@@ -343,4 +343,4 @@ pwsh -NoProfile -File tools/check_paths.ps1 -Repo .                       # PASS
 - ✅ 真实 Office 文档 → `tests/doc/real-corpus.mjs`（42 份，发现 xlsx inlineStr 缺陷）
 - ✅ 路径鲁棒性 → `tests/doc/paths.mjs`（45 项，发现 -redacted 剥离 bug）
 - ✅ 大文件性能回归 → `tests/perf.mjs`（断言增长不超线性）
-- ✅ 大模型处理后还原 → `tests/cli/mapping-workflow.mjs`（25 项，三种映射来源）
+- ✅ 大模型处理后还原 → `tests/cli/mapping-workflow.mjs`（39 项，三种映射来源 + 跨批次重号）

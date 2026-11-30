@@ -20,6 +20,50 @@ const SUPPORTED = new Set([
   '.docx', '.xlsx', '.pptx', '.pdf', '.doc', '.xls',
 ]);
 
+/** 目录级映射库的子目录名，与 core 的 MAPPING_DIR_NAME 一致 */
+const MAPPING_DIR_NAME = '.pii-mappings';
+
+/**
+ * 递归展开输入：GUI 允许用户直接拖文件夹。
+ *
+ * worker 收到的 `files` 可能是目录（用户点「选择文件夹」或拖入文件夹），
+ * 必须在这里展开——否则 `path.extname(dir)` 是空串，直接把整个目录
+ * 判成"不支持的格式"而失败。
+ *
+ * 过滤只在**目录展开**时生效：目录里混着 .exe/.zip 之类很常见，统统报错
+ * 毫无意义。但用户**显式指定**的文件一律原样保留，让下游照常报
+ * "不支持的格式"——静默跳过用户点名要处理的文件比报错更糟。
+ *
+ * @param {string[]} inputs 文件或目录
+ * @returns {string[]} 实际要处理的文件
+ */
+function expandInputs(inputs) {
+  const out = [];
+  const walk = (p) => {
+    let st;
+    try { st = fs.statSync(p); } catch { return; }
+    if (st.isDirectory()) {
+      let names;
+      try { names = fs.readdirSync(p); } catch { return; }
+      for (const name of names) {
+        if (/(^|-)(redacted|restored)$/.test(name)) continue;
+        if (name === MAPPING_DIR_NAME) continue;
+        walk(path.join(p, name));
+      }
+      return;
+    }
+    if (path.basename(p).endsWith('.mapping.csv')) return;
+    if (SUPPORTED.has(path.extname(p).toLowerCase())) out.push(p);
+  };
+  for (const i of inputs) {
+    let st;
+    try { st = fs.statSync(i); } catch { out.push(i); continue; }  // 交给下游报"不存在"
+    if (st.isDirectory()) walk(i);
+    else out.push(i);   // 显式文件：不过滤，让下游判定
+  }
+  return out;
+}
+
 // @dsh-pii/core 是 ESM 包，CJS 下用动态 import 加载后挂到这里。
 // 用一个对象承载，避免在每个函数参数里层层传递。
 let CORE = null;
@@ -47,21 +91,25 @@ async function main() {
     READ_ONLY_NOTES: docsMod.READ_ONLY_NOTES,
     outputPathFor: ioMod.outputPathFor,
     writeMappingCsv: ioMod.writeMappingCsv,
-    findMappingFor: ioMod.findMappingFor,
     readMappingCsv: ioMod.readMappingCsv,
     restoreWithMap: ioMod.restoreWithMap,
+    resolveMapping: ioMod.resolveMapping,
+    inspectPlaceholders: ioMod.inspectPlaceholders,
     maskForPreview: ioMod.maskForPreview,
     placeholderType: ioMod.placeholderType,
   };
+
+  // 用户可能拖入文件夹，worker 必须自己展开（与 CLI 口径一致）
+  const workFiles = expandInputs(files);
 
   const engine = makeEngine();
   const sid = engine.registry.createSession();
   const summary = { total: 0, ok: 0, failed: 0, replaced: 0, restored: 0, entities: {}, preview: [], errors: [] };
 
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
+  for (let i = 0; i < workFiles.length; i++) {
+    const file = workFiles[i];
     summary.total++;
-    const base = { index: i, total: files.length, file: path.basename(file) };
+    const base = { index: i, total: workFiles.length, file: path.basename(file) };
 
     try {
       const ext = path.extname(file).toLowerCase();
@@ -121,26 +169,42 @@ async function main() {
         summary.ok++;
         parentPort.postMessage({ kind: 'file', ...base, status: 'redacted', replaced: rows.length, output: outPath });
       } else {
-        // restore：映射查找规则由 core 统一
-        const csv = CORE.findMappingFor(file);
-        if (!csv) throw new Error('未找到映射文件');
-        const map = CORE.readMappingCsv(csv);
+        // restore：映射来源由 core 统一解析（显式 / 产物旁 / 祖先 .pii-mappings）。
+        // 用 resolveMapping 而不是 findMappingFor——后者只返回单个 CSV，
+        // 多个批次时就只读到第一份，其余占位符静默留着不还原。
+        const found = CORE.resolveMapping(file);
+        const map = found.map;
+        // 逐文件计数：summary.restored 是累计值，直接用它下发会把
+        // 前几个文件的还原数累加到当前文件上，UI 显示的数字是错的。
+        let restoredHere = 0;
+        const unresolved = [];
         for (const u of units) {
           const { text, n } = CORE.restoreWithMap(u.text, map);
-          if (n) { unitMap.set(u.key, text); summary.restored += n; }
+          if (n) { unitMap.set(u.key, text); restoredHere += n; }
+          const insp = CORE.inspectPlaceholders(u.text, map);
+          for (const ph of insp.missing) {
+            if (!unresolved.includes(ph)) unresolved.push(ph);
+          }
         }
+        summary.restored += restoredHere;
         if (overwrite) {
           const tmp = `${file}.pii-tmp`;
           await CORE.writeUnits(file, tmp, unitMap);
           fs.renameSync(tmp, file);
           summary.ok++;
-          parentPort.postMessage({ kind: 'file', ...base, status: 'restored', restored: summary.restored, output: file, overwritten: true });
+          parentPort.postMessage({
+            kind: 'file', ...base, status: 'restored', restored: restoredHere,
+            unresolved, output: file, overwritten: true,
+          });
           continue;
         }
         const outPath = CORE.outputPathFor(file, 'restored', outDir, null, outDir ? 'outdir' : 'sibling');
         await CORE.writeUnits(file, outPath, unitMap);
         summary.ok++;
-        parentPort.postMessage({ kind: 'file', ...base, status: 'restored', restored: summary.restored, output: outPath });
+        parentPort.postMessage({
+          kind: 'file', ...base, status: 'restored', restored: restoredHere,
+          unresolved, output: outPath,
+        });
       }
     } catch (e) {
       summary.failed++;

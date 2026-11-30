@@ -7,15 +7,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  PH_RE, placeholderType, parseCsvLine, serializeMapping, parseMapping,
-  writeMappingCsv, readMappingCsv, writeMappingSet, collectMappingsInDir,
-  resolveMapping, findMappingFor, restoreWithMap, mappingPathFor,
+  PH_RE, placeholderType, parseCsvLine, parseCsvRecords, serializeMapping, parseMapping,
+  writeMappingCsv, readMappingCsv, writeMappingSet, uniqueBatchName, collectMappingsInDir,
+  resolveMapping, findMappingFor, restoreWithMap, inspectPlaceholders, mappingPathFor,
 } from './mapping.mjs';
 
 export {
-  PH_RE, placeholderType, parseCsvLine, serializeMapping, parseMapping,
-  writeMappingCsv, readMappingCsv, writeMappingSet, collectMappingsInDir,
-  resolveMapping, findMappingFor, restoreWithMap, mappingPathFor,
+  PH_RE, placeholderType, parseCsvLine, parseCsvRecords, serializeMapping, parseMapping,
+  writeMappingCsv, readMappingCsv, writeMappingSet, uniqueBatchName, collectMappingsInDir,
+  resolveMapping, findMappingFor, restoreWithMap, inspectPlaceholders, mappingPathFor,
 };
 
 /**

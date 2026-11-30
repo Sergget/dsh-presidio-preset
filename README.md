@@ -137,13 +137,21 @@ pii scan 合同.pdf
 | 产物旁 | 自动，`<产物>.mapping.csv` | 常规单文件 |
 | 祖先目录 | 自动，向上 5 层找 `.pii-mappings/` | 产物就放在输出目录附近 |
 
-多个映射来源会被**合并**（占位符本身全局唯一），冲突会计数报告。
+**多个批次的映射会被合并读取**（但占位符编号在不同批次间是独立的，见下方警告）。
 
+> ⚠️ **不要指向整个 `.pii-mappings/` 目录去还原多批文件。** 每批的占位符都从
+> `0001` 开始编号，跨批次合并时同一个占位符可能对应不同原文。此时工具会
+> **跳过冲突项、保留占位符、打印冲突详情**——这是刻意的：宁可留占位符让你手动核对，
+> 也绝不猜（猜错就是把 A 的姓名填进 B 的文件，比没还原严重得多）。
+> 正确做法是用 `--mapping` 指向**这一次**脱敏产生的那个 `.csv`，批次文件名可用
+> `.index.json` 里的产物名对应。
+>
 > ⚠️ 映射文件含**明文原文**，等同还原钥匙。只发脱敏产物，不要连
 > `.mapping.csv` 或 `.pii-mappings/` 一起发出去。
 
-**映射文件是还原钥匙**：`redact` 会在产物旁生成 `<产物>.mapping.csv`，
-内含明文原文，等同钥匙。**对外只发脱敏产物，切勿把 mapping.csv 一起发出去。**
+`--overwrite` 覆盖写回同样会生成批次映射库（写到原文件所在目录的 `.pii-mappings/`），
+因为覆盖后的文件交给大模型时路径照样会变。
+
 
 支持的格式：
 
@@ -167,25 +175,27 @@ Electron 桌面工具，给不写命令行的用户：拖入文件 → 点一下
 npx electron packages/gui
 ```
 
-> ⚠️ **当前未能验证**：Electron 二进制在本机下载失败（对外网络受限）。
-> 业务逻辑（`packages/gui/src/main/worker.mjs`）已隔离并通过 25 项测试，
-> 但窗口启动与打包尚未实测。详见 [`packages/gui/README.md`](packages/gui/README.md)。
+> ⚠️ **窗口已验证，打包未做**：Electron 22 主进程在本机能启动（需指定可写的
+> `--user-data-dir`，见 [`packages/gui/LAUNCH-NOTES.md`](packages/gui/LAUNCH-NOTES.md)）。
+> 业务逻辑（`packages/gui/src/main/worker.cjs`）已隔离并通过 47 项测试；
+> electron-builder 打包**尚未执行**，因此还不能算可交付产品。
 
 ## 快速开始
 
 在 DSH 会话中，PII 防护插件装好后无需任何命令——工具结果自动脱敏。回归测试：
 
 ```bash
-npm test    # 18 套：引擎等价 / 归一化 / 文档层 / CLI / GUI / 插件 / 副本一致性
+npm test    # 24 套：引擎等价 / 归一化 / 文档层 / CLI / GUI / 插件 / 副本一致性
 ```
 
 单跑某套：
 
 ```bash
 node tests/node/engine-equivalence.mjs   # golden 57/57
-node tests/doc/roundtrip.mjs             # 纯文本 8 格式往返
+node tests/doc/roundtrip.mjs             # 纯文本 8 格式往返 + 映射 CSV 编解码
 node tests/doc/ooxml.mjs                 # docx/xlsx/pptx 含 run 拆分
 node tests/cli/integration.mjs           # CLI 端到端
+node tests/cli/mapping-workflow.mjs      # 大模型处理后还原、跨批次重号
 node tests/gui/worker.mjs                # GUI worker 逻辑
 node tests/js/plugin_unified.mjs         # 插件集成
 ```
