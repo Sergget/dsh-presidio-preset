@@ -235,10 +235,16 @@ try {
     fs.mkdirSync(empty, { recursive: true });
     return run(['redact', empty]).code === 3;
   })());
-  // restore 缺映射应失败
-  const orphan = path.join(tmp, 'orphan.txt');
+  // restore 缺映射应失败。
+  // 必须放在独立的临时目录：否则祖先目录里前面步骤生成的 .pii-mappings
+  // 会被自动向上查找命中，就测不到"确实找不到"这条路径。
+  const orphanRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pii-orphan-'));
+  const orphan = path.join(orphanRoot, 'orphan.txt');
   fs.writeFileSync(orphan, '姓名 ⟦PII:PERSON:0001⟧\n', 'utf8');
-  check('缺映射时 restore 返回 1', run(['restore', orphan]).code === 1);
+  const rOrphan = run(['restore', orphan]);
+  check('缺映射时 restore 返回 1', rOrphan.code === 1, `code=${rOrphan.code}`);
+  check('错误提示指向 --mapping', /--mapping/.test(rOrphan.stderr), rOrphan.stderr);
+  fs.rmSync(orphanRoot, { recursive: true, force: true });
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

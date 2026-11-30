@@ -16,8 +16,12 @@ import path from 'node:path';
 import { Engine } from '@dsh-pii/core';
 import { extractUnits, writeUnits, READ_ONLY_NOTES } from '@dsh-pii/core/documents';
 import {
-  outputPathFor, mappingPathFor, writeMappingCsv, readMappingCsv, restoreWithMap, findMappingFor,
+  outputPathFor, maskForPreview,
 } from '@dsh-pii/core/io';
+import {
+  writeMappingCsv, readMappingCsv, restoreWithMap, resolveMapping,
+  writeMappingSet, MAPPING_DIR_NAME,
+} from '@dsh-pii/core/mapping';
 
 const EXIT = { OK: 0, FAIL: 1, USAGE: 2, UNSUPPORTED: 3 };
 
@@ -30,6 +34,8 @@ const USAGE_TEXT = `用法:
   -o, --out <目录>   输出到指定目录（保留相对结构，文件名加 -redacted/-restored）
   --overwrite        直接覆盖原文件（需配合 --force 确认；与 -o 互斥）
   --force            确认执行覆盖写回
+  --mapping <文件|目录>  还原时指定映射来源（大模型处理后路径变了就用它）
+  --mapping-dir <目录>   脱敏时批次映射库的落点（默认与 -o/输入目录同级）
   --whitelist <文件> 白名单（每行一个词，# 开头为注释）
   --rules <文件>     JSON 正则规则文件
   --report <文件>    处理报告（JSON）
@@ -39,6 +45,8 @@ const USAGE_TEXT = `用法:
   - 输入可以是单个文件、多个文件或目录（递归处理）
   - 默认输出到源文件旁 <名>-redacted/ 或 <名>-restored/
   - --overwrite 会原子替换原文件（先写临时文件再 rename），但不可撤销
+  - 每次脱敏都会在输出目录的 .pii-mappings/ 下汇总一份批次映射库，
+    经大模型处理导致文件改名/换目录时，还原用 --mapping 指向该目录即可
   - 映射文件含明文原文，等同还原钥匙，勿与产物一起外发
   - 只读格式（.pdf/.doc）只做检测，不写回原格式
 `;
@@ -53,6 +61,8 @@ function parseArgs(argv) {
   const opts = {
     outDir: null, whitelist: null, rules: null, report: null,
     mappingCsv: false, overwrite: false, force: false,
+    mapping: null,         // 还原时显式指定的映射来源（文件或目录）
+    mappingDir: null,      // 脱敏时汇总映射库的落点，默认与 -o/输入目录同级
   };
   const inputs = [];
   for (let i = 0; i < rest.length; i++) {
@@ -60,6 +70,8 @@ function parseArgs(argv) {
     if (a === '-o' || a === '--out') { opts.outDir = rest[++i]; }
     else if (a === '--overwrite') { opts.overwrite = true; }
     else if (a === '--force') { opts.force = true; }
+    else if (a === '--mapping') { opts.mapping = rest[++i]; }
+    else if (a === '--mapping-dir') { opts.mappingDir = rest[++i]; }
     else if (a === '--whitelist') { opts.whitelist = rest[++i]; }
     else if (a === '--rules') { opts.rules = rest[++i]; }
     else if (a === '--report') { opts.report = rest[++i]; }
@@ -121,7 +133,7 @@ function makeEngine(opts) {
  * 处理单个文件。
  * @returns {Promise<object>} 单文件结果
  */
-async function processFile(file, mode, engine, sid, opts, baseDir) {
+async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords) {
   const res = { file, mode, ok: false, units: 0, replaced: 0, restored: 0, entities: {}, note: null, error: null };
   try {
     const { units, writable, note } = await extractUnits(file);
@@ -159,15 +171,17 @@ async function processFile(file, mode, engine, sid, opts, baseDir) {
         }
       }
     } else {
-      // restore 依赖落盘映射；查找规则由 core 统一
-      const csv = findMappingFor(file);
-      if (!csv) throw new Error(`未找到映射文件 ${mappingPathFor(file)}，无法还原`);
-      const map = readMappingCsv(csv);
+      // restore：映射来源支持"显式指定 / 产物旁 / 祖先目录映射库"三级回退。
+      // 显式 --mapping 优先级最高——因为大模型处理后的文件路径往往与原产物无关。
+      const found = resolveMapping(file, opts.mapping);
+      const map = found.map;
       for (const u of units) {
         const { text, n } = restoreWithMap(u.text, map);
         if (n) { unitMap.set(u.key, text); res.restored += n; }
       }
-      res.mappingUsed = csv;
+      res.mappingUsed = found.sources.join(', ');
+      res.mappingVia = found.via;
+      if (found.conflicts) res.mappingConflicts = found.conflicts;
     }
 
     // 输出目录用过去分词（-redacted / -restored），而不是命令名。
@@ -199,6 +213,8 @@ async function processFile(file, mode, engine, sid, opts, baseDir) {
     // 映射与产物同目录同前缀，格式由 core 统一（含表头、BOM、类型列）。
     if (mode === 'redact' && mappingRows.length) {
       res.mappingFile = writeMappingCsv(outPath, mappingRows);
+      // 同时把这一条的映射登记到批次集合，供汇总写库
+      for (const r of mappingRows) batchRecords.push({ file: outPath, source: file, ...r });
     }
     res.ok = true;
   } catch (e) {
@@ -284,8 +300,11 @@ async function main() {
   })();
 
   const results = [];
+  // 批次映射集合：一次命令处理的所有文件的映射汇总，
+  // 用于在大模型处理导致路径/文件名变化后仍能还原。
+  const batchRecords = [];
   for (const f of files) {
-    const r = await processFile(f, cmd, engine, sid, opts, baseDir);
+    const r = await processFile(f, cmd, engine, sid, opts, baseDir, batchRecords);
     results.push(r);
     const status = r.ok ? 'OK  ' : 'FAIL';
     const detail = r.error ? ` (${r.error})`
@@ -293,6 +312,8 @@ async function main() {
       : r.mode === 'restore' ? ` 还原 ${r.restored} 处`
       : ` 替换 ${r.replaced} 处`;
     process.stdout.write(`[${status}] ${f}${detail}\n`);
+    // 失败项同时写 stderr：脚本/CI 通常只解析 stderr 判断错误原因
+    if (!r.ok) process.stderr.write(`${f}: ${r.error}\n`);
   }
 
   // 汇总
@@ -312,6 +333,31 @@ async function main() {
       + withMapping.map((r) => `    ${r.mappingFile}`).join('\n')
       + '\n  对外只发脱敏产物，切勿把 .mapping.csv 一起发出去。\n',
     );
+  }
+
+  // 批次映射库：把本次所有映射汇总到一处。
+  // 这是应对"经大模型处理后文件改名/换目录"的关键——还原时不必再依赖
+  // 产物旁那份 .mapping.csv，用 --mapping 指向这个目录即可。
+  let mappingSet = null;
+  if (cmd === 'redact' && batchRecords.length) {
+    const setRoot = opts.mappingDir
+      ? path.resolve(opts.mappingDir)
+      : (opts.outDir ? path.resolve(opts.outDir) : baseDir);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    try {
+      mappingSet = writeMappingSet(setRoot, stamp, batchRecords);
+    } catch (e) {
+      process.stderr.write(`警告: 批次映射库写入失败（${e.message}）\n`);
+    }
+    if (mappingSet) {
+      process.stdout.write(
+        `\n批次映射库（还原时用 --mapping 指向此目录）:\n`
+        + `    目录  ${mappingSet.dir}\n`
+        + `    汇总  ${mappingSet.file}\n`
+        + `    索引  ${mappingSet.indexPath}\n`
+        + `  共 ${batchRecords.length} 条映射，覆盖 ${withMapping.length} 个文件。\n`,
+      );
+    }
   }
 
   if (opts.report) {

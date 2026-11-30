@@ -1,26 +1,22 @@
-// 映射文件与输出路径的共用逻辑。
+// 输出路径与展示工具的公共函数。
 //
-// CLI 与 GUI worker 都要做同样的事：算输出路径、读写映射 CSV、还原占位符。
-// 之前各自实现一份，改一处忘另一处就会导致两端口径漂移（例如 -redacted 剥离规则）。
-// 统一收到 core，两端只调用。
-//
-// 映射文件含**明文原文**，等同还原钥匙：必须与脱敏产物可分离保管。
+// 映射相关（写/读/查找/合并）已拆到 mapping.mjs —— 那里支持「项目级映射库」，
+// 因为脱敏产物经大模型处理后路径会变，按文件位置找映射不可靠。
+// 这里仅保留导出转发，保持既有 import 路径可用。
 
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  PH_RE, placeholderType, parseCsvLine, serializeMapping, parseMapping,
+  writeMappingCsv, readMappingCsv, writeMappingSet, collectMappingsInDir,
+  resolveMapping, findMappingFor, restoreWithMap, mappingPathFor,
+} from './mapping.mjs';
 
-/** 占位符正则，与 engine 输出格式一致。 */
-export const PH_RE = /⟦PII:([A-Z_]+):(\d+)⟧/g;
-
-/**
- * 从占位符取实体类型。
- * @param {string} ph
- * @returns {string}
- */
-export function placeholderType(ph) {
-  const m = /⟦PII:([A-Z_]+):/.exec(ph);
-  return m ? m[1] : 'UNKNOWN';
-}
+export {
+  PH_RE, placeholderType, parseCsvLine, serializeMapping, parseMapping,
+  writeMappingCsv, readMappingCsv, writeMappingSet, collectMappingsInDir,
+  resolveMapping, findMappingFor, restoreWithMap, mappingPathFor,
+};
 
 /**
  * 计算输出路径。
@@ -106,106 +102,6 @@ export function outputPathFor(file, suffix, outDir = null, baseDir = null, mode 
   //              输入 z-redacted.txt    → z-restored/z.txt
   const dirName = `${dirStem ?? stem}-${suffix}`;
   return path.join(base, dirName, `${stem}${ext}`);
-}
-
-/**
- * 映射 CSV 路径（与脱敏产物同目录同前缀）。
- * @param {string} outPath
- * @returns {string}
- */
-export function mappingPathFor(outPath) {
-  return `${outPath}.mapping.csv`;
-}
-
-/**
- * 写映射 CSV。列为 idx,ptype,placeholder,original，UTF-8 带 BOM（Excel 友好）。
- * @param {string} outPath 脱敏产物路径
- * @param {Array<{placeholder: string, original: string}>} rows
- * @returns {string|null} 映射文件路径；无行时返回 null
- */
-export function writeMappingCsv(outPath, rows) {
-  if (!rows.length) return null;
-  const p = mappingPathFor(outPath);
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  const esc = (s) => (/[",\r\n]/.test(s) ? `"${String(s).replace(/"/g, '""')}"` : s);
-  const body = ['idx,ptype,placeholder,original']
-    .concat(rows.map((r, i) => [i, placeholderType(r.placeholder), esc(r.placeholder), esc(r.original)].join(',')))
-    .join('\r\n');
-  fs.writeFileSync(p, `﻿${body}\r\n`, 'utf8');
-  return p;
-}
-
-/**
- * 解析一行 CSV（支持双引号与内部转义）。
- * @param {string} line
- * @returns {string[]}
- */
-function parseCsvLine(line) {
-  const cells = [];
-  let cur = '';
-  let q = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (q) {
-      if (ch === '"') {
-        if (line[i + 1] === '"') { cur += '"'; i++; } else q = false;
-      } else cur += ch;
-    } else if (ch === '"') {
-      q = true;
-    } else if (ch === ',') {
-      cells.push(cur);
-      cur = '';
-    } else cur += ch;
-  }
-  cells.push(cur);
-  return cells;
-}
-
-/**
- * 读映射 CSV，返回 placeholder -> original。
- * @param {string} csvPath
- * @returns {Map<string, string>}
- */
-export function readMappingCsv(csvPath) {
-  const raw = fs.readFileSync(csvPath, 'utf8').replace(/^﻿/, '');
-  const lines = raw.split(/\r?\n/).filter((l) => l.trim());
-  const map = new Map();
-  for (const line of lines.slice(1)) {
-    const [, , ph, orig] = parseCsvLine(line);
-    if (ph) map.set(ph, orig ?? '');
-  }
-  return map;
-}
-
-/**
- * 在脱敏产物附近找映射文件。
- * @param {string} file 脱敏产物路径
- * @returns {string|null}
- */
-export function findMappingFor(file) {
-  const candidates = [
-    `${file}.mapping.csv`,
-    // 兼容把映射放在父目录的情况
-    path.join(path.dirname(file), '..', `${path.basename(path.dirname(file))}.mapping.csv`),
-  ];
-  return candidates.find((p) => fs.existsSync(p)) ?? null;
-}
-
-/**
- * 用映射还原文本。
- * @param {string} text
- * @param {Map<string, string>} map
- * @returns {{text: string, n: number}}
- */
-export function restoreWithMap(text, map) {
-  let n = 0;
-  const out = text.replace(PH_RE, (ph) => {
-    const orig = map.get(ph);
-    if (orig === undefined) return ph;
-    n++;
-    return orig;
-  });
-  return { text: out, n };
 }
 
 /**

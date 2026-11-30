@@ -18,9 +18,9 @@ const FIX = process.argv.includes('--fix');
 
 // hooks.mjs   ：默认路径解析必须按各自布局推断，天然不同。
 // index.mjs   ：core 包的公共出口，插件按内部路径引用，不需要它。
-// io.mjs      ：映射 CSV 与输出路径的共用逻辑，供 CLI/GUI 使用；
-//               插件只做工具结果拦截，不落盘、不需要这套 I/O。
-const SKIP = new Set(['hooks.mjs', 'index.mjs', 'io.mjs']);
+// io.mjs      ：输出路径与展示工具，供 CLI/GUI 使用。
+// mapping.mjs ：映射库（文件/目录/批次集合），插件用 SQLite 存映射，不需要它。
+const SKIP = new Set(['hooks.mjs', 'index.mjs', 'io.mjs', 'mapping.mjs']);
 
 function listMjs(dir) {
   if (!fs.existsSync(dir)) return [];

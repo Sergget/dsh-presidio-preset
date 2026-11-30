@@ -12,12 +12,13 @@
     "test:normalize": "node tests/normalize-sep.mjs",
     "test:doc": "node tests/doc/roundtrip.mjs && node tests/doc/ooxml.mjs && node tests/doc/xls.mjs && node tests/doc/fidelity.mjs && node tests/doc/readonly.mjs && node tests/doc/paths.mjs && node tests/doc/real-corpus.mjs",
     "test:plugin": "node tests/js/plugin_unified.mjs",
-    "test:cli": "node tests/cli/integration.mjs",
+    "test:cli": "node tests/cli/integration.mjs && node tests/cli/mapping-workflow.mjs",
     "test:gui": "node tests/gui/worker.mjs",
     "check:sync": "node tools/check-engine-sync.mjs",
     "test": "npm run test:engine && npm run test:normalize && npm run test:quality && npm run test:perf && npm run test:doc && npm run test:cli && npm run test:gui && npm run test:plugin && npm run check:sync",
     "test:perf": "node tests/perf.mjs",
-    "test:quality": "node tests/ner/quality.mjs"
+    "test:quality": "node tests/ner/quality.mjs",
+    "test:mapping": "node tests/cli/mapping-workflow.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",
