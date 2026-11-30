@@ -125,7 +125,9 @@ Node 引擎**只支持 JSON 正则规则**。`node_pii/custom_rules.mjs` 遇到 
 |---|---|---|
 | base64 / UTF-16 / 图片内文字 | 编码后的 PII 不识别；图片文字不 OCR | [DECISION-shell-redaction.md](DECISION-shell-redaction.md) §3 |
 | **Office 二进制在 DSH 插件侧不可处理** | 插件只做纯文本拦截，shell 里直接读 `.docx`/`.xlsx`/`.pptx` 会得到乱码，等于绕过脱敏。**处置**：这类文件必须走 CLI/GUI（它们有文档层），插件侧只发告警提示 | 插件 `guard.js` 的 office 告警分支 |
-| **映射文件是明文钥匙** | CLI/GUI 的 `redact` 在产物旁生成 `<产物>.mapping.csv`，内含**明文原文**，等同还原钥匙。误把目录整体外发就会连钥匙一起泄露，脱敏完全失效 | `packages/core/src/io.mjs`；CLI 输出时显式警告 |
+| **映射文件是明文钥匙** | CLI/GUI 的 `redact` 生成两类映射，**都是明文原文**，等同还原钥匙：<br>① 产物旁 `<产物>.mapping.csv`<br>② 输出目录的 `.pii-mappings/<批次>.csv`（汇总）+ `.index.json`（记录源文件名）<br>误把目录整体外发就会连钥匙一起泄露，脱敏完全失效。**批次库比单文件映射更危险**——一份文件含该批次全部原文 | `packages/core/src/mapping.mjs`；CLI 输出时显式警告 |
+| **映射库尚未加密** | `.pii-mappings/*.csv` 与 `.index.json` 都以明文落盘，仅有文件系统权限保护。用户很难时刻记住「别把 .pii-mappings 发出去」。这是当前最大的实际泄露面 | **待办**：加 `--encrypt`，用口令派生密钥（scrypt + AES-GCM），还原时输入口令。见 PLAN-productization §7.1-B1 |
+| **索引泄露文件名** | `.index.json` 记录源文件名与产物的对应关系。文件名本身可能就是 PII（`张三-2026工资.xlsx`），即使内容已脱敏 | 加密方案应同时覆盖索引；或提供 `--no-index` 只写 CSV |
 | **只读格式的提取不完整** | `.pdf` 只取文本层（扫描件为 0）；`.doc` 读不到页眉页脚/批注；`.xls` 是低置信度字符串扫描，可能漏检。**都不能当作完整覆盖** | `packages/core/src/documents/readonly.mjs` 的 `READ_ONLY_NOTES` |
 | **RTF 回写会转纯文本** | 原地改 RTF 需按代码页重编码中文，风险高于收益，因此脱敏输出是纯文本而非原格式 | `packages/core/src/documents/text.mjs` 的 `writeRtf` |
 | **文档回写的中间产物** | 文档层逐单元替换后写盘，中间产物与源文件同目录；还原依赖 mapping.csv | 已并入上一条「映射文件是明文钥匙」 |

@@ -93,8 +93,12 @@ pii redact ./to-send -o ./out
 # Overwrite in place: no copy produced (requires --force, irreversible)
 pii redact payroll.xlsx --overwrite --force
 
-# Restore: requires the .mapping.csv next to the redacted file
+# Restore: by default looks for .mapping.csv next to the output
 pii restore ./out/payroll-redacted.xlsx
+
+# Restore: point at a mapping elsewhere (file or directory)
+pii restore model-output.txt --mapping ./out/.pii-mappings
+pii restore model-output.txt --mapping ./some-run.csv
 
 # Detect only, write nothing (handy for read-only formats)
 pii scan contract.pdf
@@ -112,9 +116,35 @@ Overwrite writes to a temp file and atomically renames, so a mid-way failure nev
 leaves a half-written original; but it is **irreversible** — back up first. It is
 mutually exclusive with `-o`.
 
-**The mapping file is the key**: `redact` writes `<output>.mapping.csv` next to the
-redacted file. It contains the original plaintext and is equivalent to a decryption key.
-**Send only the redacted output — never ship the mapping.csv alongside it.**
+### Mapping library: handling "redact → LLM → restore"
+
+A common flow is to redact, hand the files to an LLM, then restore the model's output.
+The model renames files, moves them, and may merge content into brand-new files — at
+which point "look for the mapping next to the output" cannot work.
+
+So every `redact` also writes a batch mapping library:
+
+```
+<output dir>/
+└── .pii-mappings/
+    ├── 2026-11-29T21-45-00.csv         # all mappings from this run (plaintext)
+    └── 2026-11-29T21-45-00.index.json  # batch time, source↔output index
+```
+
+Restore resolves mappings from three sources, in priority order:
+
+| Source | Command | When |
+|---|---|---|
+| Explicit | `--mapping <file or dir>` | Model output moved to a different tree |
+| Sibling | automatic, `<output>.mapping.csv` | Ordinary single-file case |
+| Ancestor | automatic, `.pii-mappings/` up to 5 levels up | Output kept near the run dir |
+
+Multiple sources are merged (placeholders are globally unique); conflicts are counted
+and reported.
+
+> ⚠️ Mapping files contain the **original plaintext** and are equivalent to a
+> decryption key. Send only the redacted output — never ship `.mapping.csv` or
+> `.pii-mappings/` with it.
 
 Supported formats:
 

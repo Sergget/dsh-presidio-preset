@@ -299,8 +299,9 @@ node tests/doc/real-corpus.mjs              # DOC_REAL_CORPUS（42 份真实文�
 node tests/perf.mjs                         # PERF 4 passed（防 O(n²) 回归）
 
 # 3. 前端
-node tests/cli/integration.mjs              # CLI_INTEGRATION 34 passed
-node tests/gui/worker.mjs                   # GUI_WORKER 25 passed
+node tests/cli/integration.mjs              # CLI_INTEGRATION 56 passed
+node tests/cli/mapping-workflow.mjs         # MAPPING_WORKFLOW 25 passed（大模型处理后可还原）
+node tests/gui/worker.mjs                   # GUI_WORKER 38 passed
 
 # 4. 插件层与引擎内其余测试
 node tests/node/extended-fields.mjs         # NODE_EXTENDED_FIELDS_PASS 12
@@ -327,12 +328,19 @@ pwsh -NoProfile -File tools/check_paths.ps1 -Repo .                       # PASS
 
 | 缺口 | 现状 | 补法 |
 |---|---|---|
-| GUI 窗口与打包 | 二进制已从 npmmirror 就位（45.5.0，ZIP 校验通过），但本机无交互式桌面：`app.whenReady()` 不触发，禁软件光栅化会段错误 | 在有桌面的 Windows 上 `npx electron packages/gui` 手测 + electron-builder 打包 |
-| 真实 Word/WPS 手工编辑文档 | `testdata_v2/` 的 42 份代码生成器文档已覆盖（real-corpus.mjs） | 用人工编辑过的真实文档再跑一遍 |
-| 5MB+ 超大单文件 | 1MB 约 9s（analyze 占 6.8s，15 个识别器各自全扫） | 属架构性成本，需拆分识别器或引入分段并发 |
+| **GUI 打包** | 开发模式（`npm start`）已在用户机器跑通：窗口正常、三 Tab 可用、脱敏/还原/覆盖写回均验证过。但 electron-builder **从没跑过** | 出一份绿色版 + NSIS 安装包，在干净 Windows 上双击验证 |
+| GUI 窗口级 E2E | 主进程/preload/渲染层全靠手测 | 引入 Playwright for Electron，或维持手测清单 |
+| 真实 Word/WPS 手工编辑文档 | `testdata_v2/` 的 42 份代码生成器文档已覆盖（real-corpus.mjs） | 用带修订/批注/混合字体的文档再跑一遍 |
+| 10MB+ 超大单文件 | 1MB 约 9s（analyze 占 6.8s，15 个识别器各自全扫） | 属架构性成本，需拆分识别器或引入分段并发 |
 | Linux | D0 明确本期不做 | 代码已保可移植，补 CI 矩阵与打包配置即可 |
 
+**Electron 启动的环境坑**（已解决，记录备查）：本机 Windows 11 IoT LTSC + 虚拟显示适配器
+环境下，默认参数启动会崩 `0xC0000005`。需要 `--no-sandbox --disable-gpu
+--user-data-dir=<已存在目录>`。详见 `packages/gui/LAUNCH-NOTES.md`。
+
 **已补上的缺口**（曾列在此表，现已覆盖）：
+- ✅ GUI 窗口启动 → 用户机器已验证（`npm --workspace @dsh-pii/gui start`）
 - ✅ 真实 Office 文档 → `tests/doc/real-corpus.mjs`（42 份，发现 xlsx inlineStr 缺陷）
 - ✅ 路径鲁棒性 → `tests/doc/paths.mjs`（45 项，发现 -redacted 剥离 bug）
 - ✅ 大文件性能回归 → `tests/perf.mjs`（断言增长不超线性）
+- ✅ 大模型处理后还原 → `tests/cli/mapping-workflow.mjs`（25 项，三种映射来源）
