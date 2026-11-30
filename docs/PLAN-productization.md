@@ -421,11 +421,14 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 
 ### A. 必须补的验证（阻塞发布）
 
+> **具体步骤见 [MANUAL-TEST-CHECKLIST.md](MANUAL-TEST-CHECKLIST.md)**——那里把
+> 三组手工测试拆成了可勾选条目，含准备命令与期望结果。
+
 | # | 事项 | 为什么现在做不了 | 建议做法 |
 |---|---|---|---|
-| A1 ★ | **GUI 打包** | 只跑通了开发模式（`npm start`），没做过 electron-builder | 在能跑 Electron 的机器上出绿色版 + NSIS 安装包，验证干净机器双击可用 |
-| A2 | GUI 窗口级 E2E | 需要交互式桌面 | 手测三 Tab 全部按钮，或引入 Playwright for Electron |
-| A3 | 真实 Word 手工编辑文档 | 现有 42 份语料全是代码生成的 | 用有人工编辑痕迹（修订、批注、混合字体）的 docx 跑一遍 |
+| A1 ★ | **GUI 打包** | `packages/gui/package.json` 只有 `start`，electron-builder **尚未接入** | 先补 `build` 配置与 `dist` 脚本（注意 asar 内的 worker 路径），再在干净 Windows 上验 |
+| A2 ★ | GUI 窗口级 E2E | 需要交互式桌面 | 按清单 A1–A10 逐项点；重点看 localStorage 之外的状态：拖拽、确认框、失败提示 |
+| A3 | 真实 Word 手工编辑文档 | 现有 42 份语料全是代码生成的 | 按清单 B 组做一份含修订/批注/文本框/页眉的 docx |
 
 ### B. 功能增强（有明确用户价值）
 
@@ -490,9 +493,11 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 
 **尚未覆盖**（需补）：
 - 10MB+ 大文件与超长行（性能与内存）
-- GUI 窗口级 E2E（需交互式桌面；开发模式已验证可启动）
+- **GUI 窗口级交互**（拖拽、确认框、按钮状态、失败提示的**展示**）——业务逻辑
+  已有 50 项测试，但界面这一层完全没验证过。逐项清单见
+  [MANUAL-TEST-CHECKLIST.md](MANUAL-TEST-CHECKLIST.md) A 组
 - 真实 Word/WPS **手工编辑**过的文档（现有语料是代码生成器产出）
-- GUI 打包产物（electron-builder 未跑过）
+- GUI 打包产物（electron-builder 尚未接入）
 
 **语料**：`testdata_v2/` 的 42 份真实 Office 文档已被 `real-corpus.mjs` 覆盖
 （29 docx / 13 xlsx / 1 pptx）。该目录在 `.gitignore` 内，缺素材时测试会 SKIP 并说明，

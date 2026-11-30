@@ -210,3 +210,10 @@ button.link {
   border-radius: 3px;
   word-break: break-all;
 }
+/* 还原不完整 / 占位符未命中：必须比普通提示更显眼 */
+.hint.warn {
+  margin-top: 10px;
+  background: #fef2f2;
+  border-left-color: var(--warn);
+  color: var(--warn);
+}

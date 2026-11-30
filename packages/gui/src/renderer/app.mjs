@@ -151,7 +151,7 @@ function showSummary(sum) {
         ? '仅检测（不回写）'
         : f.status === 'redacted'
           ? `已脱敏 ${f.replaced} 处`
-          : `已还原 ${f.restored} 处`;
+          : `已还原 ${f.restored} 处${f.unresolved?.length ? `，${f.unresolved.length} 种未还原` : ''}`;
     li.append(name, status);
     list.append(li);
   }
@@ -174,6 +174,31 @@ function showSummary(sum) {
         outs.map((o) => `<code>${o}</code>`).join('<br>')}</div>`;
     }
   }
+
+  // 有占位符没还原：必须显眼，否则用户会以为还原完整了。
+  // 最常见原因是映射来源不对（用了别批次的映射），或模型把占位符改坏了。
+  if (state.mode === 'restore') {
+    const missed = collected.filter((f) => f.unresolved?.length);
+    if (missed.length) {
+      const total = missed.reduce((s, f) => s + f.unresolved.length, 0);
+      const sample = missed.flatMap((f) => f.unresolved).slice(0, 5).join(' ');
+      html += `<div class="hint warn">`
+        + `<strong>有 ${total} 种占位符没找到对应原文，已原样保留：</strong><br>`
+        + `<code>${sample}</code>${total > 5 ? ' …' : ''}<br>`
+        + `常见原因：这份文件用的是别的批次的映射，或大模型改坏了占位符格式。`
+        + `可把文件放回脱敏输出目录再试（会自动按祖先目录找映射）。`
+        + `</div>`;
+    }
+  }
+
+  // 脱敏产出的批次映射库：告诉用户它在哪、以及它能干什么用。
+  // 这是「脱敏 → 大模型处理 → 还原」在 GUI 侧能跑通的关键。
+  if (sum.mappingSet) {
+    html += `<div class="hint">批次映射库已生成（<strong>含明文原文</strong>，勿外发）：<br>`
+      + `<code>${sum.mappingSet.dir}</code><br>`
+      + `把脱敏文件交给大模型处理后，即使改名换目录，放回该目录下即可还原。</div>`;
+  }
+
   // 预览只展示掩码值，完整 PII 永不上屏
   if (sum.preview?.length) {
     html += `<div class="preview">识别预览（已掩码）：<br>${sum.preview

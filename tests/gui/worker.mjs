@@ -273,6 +273,35 @@ try {
   check('合并多批次后能还原', /110101199001011234/.test(out10), out10);
   check('无未还原占位符', r10.messages.filter((m) => m.kind === 'file').every((m) => !m.unresolved?.length),
     JSON.stringify(r10.messages.filter((m) => m.kind === 'file').map((m) => m.unresolved)));
+
+  // ── 11. GUI 也要产出批次映射库 ─────────────────────────────────────────
+  // 没有它，「脱敏 → 大模型处理 → 还原」在 GUI 上根本走不通：
+  // 模型一改名换目录，按产物路径找映射必然失败。
+  console.log('\n[批次映射库]');
+  const d11 = path.join(tmp, 'set');
+  const o11 = path.join(d11, 'out');
+  fs.mkdirSync(d11, { recursive: true });
+  const f11 = path.join(d11, 's1.txt');
+  fs.writeFileSync(f11, '甲 13000130000\n', 'utf8');
+  const r11 = new Promise((resolve) => {
+    const msgs = [];
+    const w = new Worker(WORKER, {
+      workerData: { mode: 'redact', files: [f11], outDir: o11, whitelist: [], overwrite: false },
+    });
+    w.on('message', (m) => msgs.push(m));
+    w.on('exit', (c) => resolve({ msgs, summary: msgs.find((m) => m.kind === 'summary'), code: c }));
+  });
+  const r11r = await r11;
+  check('summary 带 mappingSet', Boolean(r11r.summary?.mappingSet), JSON.stringify(Object.keys(r11r.summary || {})));
+  const setDir11 = path.join(o11, '.pii-mappings');
+  check('批次库落在输出目录', fs.existsSync(setDir11), setDir11);
+  // 模型改名换目录后，放回输出目录子目录仍能自动还原
+  const modelOut11 = path.join(o11, '模型输出', '改名后.txt');
+  fs.mkdirSync(path.dirname(modelOut11), { recursive: true });
+  fs.writeFileSync(modelOut11, fs.readFileSync(path.join(o11, 's1-redacted.txt'), 'utf8'), 'utf8');
+  const r11b = await runWorker('restore', [modelOut11]);
+  const out11 = fs.readFileSync(path.join(o11, '模型输出', '改名后-restored', '改名后.txt'), 'utf8');
+  check('改名换目录后靠批次库还原', /13000130000/.test(out11), out11);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

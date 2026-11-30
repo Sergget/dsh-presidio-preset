@@ -95,6 +95,7 @@ async function main() {
     restoreWithMap: ioMod.restoreWithMap,
     resolveMapping: ioMod.resolveMapping,
     inspectPlaceholders: ioMod.inspectPlaceholders,
+    writeMappingSet: coreMod.writeMappingSet,
     maskForPreview: ioMod.maskForPreview,
     placeholderType: ioMod.placeholderType,
   };
@@ -105,6 +106,11 @@ async function main() {
   const engine = makeEngine();
   const sid = engine.registry.createSession();
   const summary = { total: 0, ok: 0, failed: 0, replaced: 0, restored: 0, entities: {}, preview: [], errors: [] };
+
+  // 批次映射记录：脱敏结束后汇总成 .pii-mappings/，与 CLI 同格式。
+  // 没有它，「脱敏 → 大模型处理 → 还原」在 GUI 上根本走不通——
+  // 模型一改名换目录，按产物路径找映射必然失败。
+  const batchRecords = [];
 
   for (let i = 0; i < workFiles.length; i++) {
     const file = workFiles[i];
@@ -159,13 +165,17 @@ async function main() {
           await CORE.writeUnits(file, tmp, unitMap);
           fs.renameSync(tmp, file);
           if (rows.length) CORE.writeMappingCsv(file, rows);
+          for (const r of rows) batchRecords.push({ file, source: file, ...r });
           summary.ok++;
           parentPort.postMessage({ kind: 'file', ...base, status: 'redacted', replaced: rows.length, output: file, overwritten: true });
           continue;
         }
         const outPath = CORE.outputPathFor(file, 'redacted', outDir, null, outDir ? 'outdir' : 'sibling');
         await CORE.writeUnits(file, outPath, unitMap);
-        if (rows.length) CORE.writeMappingCsv(outPath, rows);
+        if (rows.length) {
+          CORE.writeMappingCsv(outPath, rows);
+          for (const r of rows) batchRecords.push({ file: outPath, source: file, ...r });
+        }
         summary.ok++;
         parentPort.postMessage({ kind: 'file', ...base, status: 'redacted', replaced: rows.length, output: outPath });
       } else {
@@ -213,7 +223,23 @@ async function main() {
     }
   }
 
-  parentPort.postMessage({ kind: 'summary', ...summary });
+  // 批次映射库：脱敏结束后汇总一处，格式与 CLI 完全一致。
+  // 落点选「输出目录」优先，否则用第一个文件的父目录——
+  // 这样还原时靠祖先查找就能命中，用户不必记住路径。
+  let mappingSet = null;
+  if (mode === 'redact' && batchRecords.length) {
+    const setRoot = outDir
+      ? path.resolve(outDir)
+      : path.dirname(path.resolve(workFiles[0]));
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    try {
+      mappingSet = CORE.writeMappingSet(setRoot, stamp, batchRecords);
+    } catch (e) {
+      summary.errors.push({ file: '(映射库)', message: `批次映射库写入失败：${e.message}` });
+    }
+  }
+
+  parentPort.postMessage({ kind: 'summary', ...summary, mappingSet });
 }
 
 main().catch((e) => {

@@ -288,5 +288,6 @@ pwsh -NoProfile -File tools/check_paths.ps1 -Repo .
 ```
 
 判据、证据与未决项见 [docs/RELEASE-GATE.md](docs/RELEASE-GATE.md)，发布/回退操作见
-[docs/RELEASE-RUNBOOK.md](docs/RELEASE-RUNBOOK.md)。两者目前仍按 Python 时代的
-wheel 发布链描述，Node 单运行时下的判据正在重写中。
+[docs/RELEASE-RUNBOOK.md](docs/RELEASE-RUNBOOK.md)，**手工测试步骤见
+[docs/MANUAL-TEST-CHECKLIST.md](docs/MANUAL-TEST-CHECKLIST.md)**（GUI 交互、真实 Word、
+打包三组，自动化测不到）。
