@@ -260,6 +260,7 @@ node tests/js/plugin_unified.mjs         # 插件集成
 - **`docs/NER_ENGINE_PLAN.md`**：识别引擎升级调研（ONNX + 中文 BERT/CLUENER），未实施。
 - **`docs/RESEARCH-pii-protection.md`**：研究总纲（未实施）——识别层规则库化 × 通道层极简工具面。
 - **`docs/SECURITY-NOTES.md`**：安全边界与已知风险。部署前必读。
+- **`docs/ISSUES.md`**：已知问题清单（可复现的缺陷与能力缺口，含复现命令、根因、修法建议）。
 - **`.agent-presets/presidio-pii/`**：DeepSeek Harness (DSH) agent preset 集成，两种形态并存：
   - **`bundle/cordis.patch.yml`（权威源）**：dsh 0.2.x 实际加载的预设补丁，插件清单、
     工具开关、persona 前缀都在这里。改预设行为**只改这个文件**。
