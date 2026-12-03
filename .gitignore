@@ -57,5 +57,9 @@ cordis.patch.yml.installed
 .p.err
 .probe/
 
+# GUI 打包前的中间产物（由 packages/gui/scripts/stage-runtime.mjs 生成）
+packages/gui/vendor/
+packages/gui/dist/
+
 # 输入法/系统在 cwd 写下的日志，不入库
 debug.log

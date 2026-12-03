@@ -136,7 +136,14 @@ ipcMain.handle('task:start', async (evt, mode, payload) => {
     throw new Error(`未知任务模式: ${String(mode)}`);
   }
   const { Worker } = require('node:worker_threads');
-  const workerPath = path.join(HERE, 'worker.cjs');
+  // worker 必须从真实文件系统加载：worker_threads 无法从 asar 归档内启动脚本。
+  // electron-builder 已把 worker.cjs 配进 asarUnpack，路径变成
+  // app.asar.unpacked/…；开发模式下没有这个目录，需回退到原路径。
+  const packedWorker = path.join(HERE, 'worker.cjs');
+  const unpackedWorker = packedWorker.replace(
+    `${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`,
+  );
+  const workerPath = fs.existsSync(unpackedWorker) ? unpackedWorker : packedWorker;
   const worker = new Worker(workerPath, {
     workerData: { mode, ...payload },
   });

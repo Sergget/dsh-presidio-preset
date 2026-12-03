@@ -9,13 +9,13 @@ import path from 'node:path';
 import {
   PH_RE, placeholderType, parseCsvLine, parseCsvRecords, serializeMapping, parseMapping,
   writeMappingCsv, readMappingCsv, writeMappingSet, uniqueBatchName, collectMappingsInDir,
-  resolveMapping, findMappingFor, restoreWithMap, inspectPlaceholders, mappingPathFor,
+  resolveMapping, findMappingFor, restoreWithMap, inspectPlaceholders, findNearPlaceholders, mappingPathFor,
 } from './mapping.mjs';
 
 export {
   PH_RE, placeholderType, parseCsvLine, parseCsvRecords, serializeMapping, parseMapping,
   writeMappingCsv, readMappingCsv, writeMappingSet, uniqueBatchName, collectMappingsInDir,
-  resolveMapping, findMappingFor, restoreWithMap, inspectPlaceholders, mappingPathFor,
+  resolveMapping, findMappingFor, restoreWithMap, inspectPlaceholders, findNearPlaceholders, mappingPathFor,
 };
 
 /**

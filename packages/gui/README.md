@@ -68,10 +68,26 @@ npx electron packages/gui
 
 # 2. 手测：拖入 xlsx → 点一下 → 生成 -redacted
 # 3. 确认输出目录选择生效
-# 4. 打包
-npx electron-builder --win --dir     # 绿色版
-npx electron-builder --win nsis      # 安装包
 ```
+
+## 打包
+
+```bash
+npm --workspace @dsh-pii/gui run dist          # NSIS 安装包 + 便携版
+npm --workspace @dsh-pii/gui run dist:portable # 只出便携版
+npm --workspace @dsh-pii/gui run dist:dir      # 只出绿色目录（最快，用于排查）
+```
+
+配置在 `electron-builder.yml`。两个必须特别处理的点：
+
+1. **`worker.cjs` 要解包**（`asarUnpack`）——`worker_threads` 无法从 asar 归档内
+   加载脚本。主进程已做路径回退：优先 `app.asar.unpacked/…`，开发模式回退原路径。
+2. **`@dsh-pii/core` 是 workspace 包**，electron-builder 不跟随 workspace 链接，
+   直接打会漏掉 core。`scripts/stage-runtime.mjs` 在打包前把它复制到
+   `node_modules/@dsh-pii/core` 与 `vendor/core/`，`pretest` 也会跑一次避免副本过期。
+
+> ⚠️ 打包配置与 `stage-runtime` 已就位，但**打包产物尚未在干净 Windows 上实测**。
+> 验收清单见 `docs/MANUAL-TEST-CHECKLIST.md` C 组。
 
 ## 依赖安装说明（给后续维护者）
 

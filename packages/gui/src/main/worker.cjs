@@ -97,6 +97,7 @@ async function main() {
     restoreWithMap: ioMod.restoreWithMap,
     resolveMapping: ioMod.resolveMapping,
     inspectPlaceholders: ioMod.inspectPlaceholders,
+    findNearPlaceholders: ioMod.findNearPlaceholders,
     writeMappingSet: coreMod.writeMappingSet,
     maskForPreview: ioMod.maskForPreview,
     placeholderType: ioMod.placeholderType,
@@ -214,12 +215,18 @@ async function main() {
         // 前几个文件的还原数累加到当前文件上，UI 显示的数字是错的。
         let restoredHere = 0;
         const unresolved = [];
+        const near = [];
         for (const u of units) {
           const { text, n } = CORE.restoreWithMap(u.text, map);
           if (n) { unitMap.set(u.key, text); restoredHere += n; }
           const insp = CORE.inspectPlaceholders(u.text, map);
           for (const ph of insp.missing) {
             if (!unresolved.includes(ph)) unresolved.push(ph);
+          }
+          // B2 写侧预检：被模型改坏的占位符既不命中还原正则，也不进 missing，
+          // 只报候选供用户核对，绝不自动替换（猜错等于填错人的资料）。
+          for (const item of CORE.findNearPlaceholders(u.text, map)) {
+            if (!near.some((x) => x.found === item.found)) near.push(item);
           }
         }
         summary.restored += restoredHere;
@@ -230,7 +237,7 @@ async function main() {
           summary.ok++;
           parentPort.postMessage({
             kind: 'file', ...base, status: 'restored', restored: restoredHere,
-            unresolved, output: file, overwritten: true,
+            unresolved, nearPlaceholders: near, output: file, overwritten: true,
           });
           continue;
         }
@@ -239,7 +246,7 @@ async function main() {
         summary.ok++;
         parentPort.postMessage({
           kind: 'file', ...base, status: 'restored', restored: restoredHere,
-          unresolved, output: outPath,
+          unresolved, nearPlaceholders: near, output: outPath,
         });
       }
     } catch (e) {

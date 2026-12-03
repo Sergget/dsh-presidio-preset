@@ -6,13 +6,19 @@
   "main": "./src/main/index.cjs",
   "scripts": {
     "start": "electron --no-sandbox --disable-gpu --user-data-dir=../../.pii_presidio_store/electron-gui .",
-    "start:plain": "electron ."
+    "start:plain": "electron .",
+    "stage:runtime": "node ./scripts/stage-runtime.mjs",
+    "dist": "npm run stage:runtime && electron-builder --win",
+    "dist:portable": "npm run stage:runtime && electron-builder --win portable",
+    "dist:dir": "npm run stage:runtime && electron-builder --win --dir",
+    "pretest": "node ./scripts/stage-runtime.mjs"
   },
   "dependencies": {
     "@dsh-pii/core": "*"
   },
   "devDependencies": {
-    "electron": "^22.3.27"
+    "electron": "22.3.27",
+    "electron-builder": "^26.0.0"
   },
   "engines": {
     "node": ">=22.5"

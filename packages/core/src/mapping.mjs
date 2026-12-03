@@ -443,6 +443,48 @@ export function restoreWithMap(text, map) {
 }
 
 /**
+ * 查找「近似占位符」——被大模型改坏、但仍能猜出原型的那种。
+ *
+ * 为什么单独做：模型经常把占位符写成全角冒号 `⟦PII：PERSON:0001⟧`、
+ * 多加空格 `⟦PII: PERSON:0001⟧`、或者把方括号换成 `[[PII:PERSON:0001]]`。
+ * 这些在还原时既不命中 PH_RE，也不进 missing 统计，用户只会看到「还原 0 处」
+ * 却不知道为什么。
+ *
+ * **只做候选报告，绝不自动替换**——模糊匹配必然有误判，猜错就是把甲的原文
+ * 填进乙的位置，比不还原严重得多。调用方把 candidates 展示给用户自行决定。
+ *
+ * @param {string} text
+ * @param {Map<string,string>} map 可用映射，用于判断候选能否还原
+ * @returns {Array<{found: string, suggestion: string|null, index: number, resolvable: boolean}>}
+ */
+export function findNearPlaceholders(text, map) {
+  const out = [];
+  const seen = new Set();
+  const s = String(text);
+  // 宽松扫描：只要包含 PII 关键字与「类型:数字」的形状，就算疑似占位符。
+  // 用宽松正则先扫，再用严格正则排除真正合规的（它们已由 PH_RE 处理）。
+  const LOOSE = /[⟦\[［【(（]{1,2}\s*P\s*I\s*I\s*[:：]\s*([A-Za-z_]+)\s*[:：]\s*(\d+)\s*[⟧\]］】)）]{1,2}/gi;
+  // 合规占位符用独立正则判断：PH_RE 带 g 标志且是模块级共享对象，
+  // 在循环里 test() 会推进 lastIndex，产生跨调用的隐式状态。
+  const STRICT = /^⟦PII:[A-Z_]+:\d+⟧$/;
+  for (const m of s.matchAll(LOOSE)) {
+    const found = m[0];
+    if (STRICT.test(found)) continue;   // 合规的交给 PH_RE 处理，不在这里报
+    if (seen.has(found)) continue;
+    seen.add(found);
+    // 给出规范形态建议：类型统一大写、编号去前导零后按原位数补足
+    const suggestion = `⟦PII:${m[1].toUpperCase()}:${m[2].padStart(4, '0')}⟧`;
+    out.push({
+      found,
+      suggestion,
+      index: m.index,
+      resolvable: map ? map.has(suggestion) : false,
+    });
+  }
+  return out;
+}
+
+/**
  * 统计文本里的占位符，以及其中有多少能在给定映射里找到。
  *
  * 用途：还原后提示「N 个占位符没有对应映射」——多批次映射库合并时

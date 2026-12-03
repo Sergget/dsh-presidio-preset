@@ -20,7 +20,7 @@ import {
 } from '@dsh-pii/core/io';
 import {
   writeMappingCsv, readMappingCsv, restoreWithMap, resolveMapping,
-  writeMappingSet, inspectPlaceholders, MAPPING_DIR_NAME,
+  writeMappingSet, inspectPlaceholders, findNearPlaceholders, MAPPING_DIR_NAME,
 } from '@dsh-pii/core/mapping';
 
 const EXIT = { OK: 0, FAIL: 1, USAGE: 2, UNSUPPORTED: 3 };
@@ -52,6 +52,8 @@ const USAGE_TEXT = `用法:
   - 映射文件含明文原文，等同还原钥匙，勿与产物一起外发
   - --encrypt 用 scrypt+AES-256-GCM 加密映射库；口令优先取环境变量
     PII_MAPPING_PASSPHRASE，其次 --passphrase-file，两者都没有则报错
+  - 还原时若发现占位符被模型改坏（全角冒号/多余空格/方括号），会列出
+    「可能是 ⟦PII:…⟧」的候选，但**不会自动替换**——猜错等于填错人的资料
   - 只读格式（.pdf/.doc）只做检测，不写回原格式
 `;
 
@@ -247,6 +249,18 @@ async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords,
             if (!res.unresolved.includes(ph)) res.unresolved.push(ph);
           }
         }
+        // B2 写侧预检：模型常把占位符写成全角冒号/多余空格/方括号，
+        // 这类既不命中还原正则也不进 missing 统计，用户只看到「还原 0 处」。
+        // 只报告候选，绝不自动替换——模糊匹配猜错等于填错人的资料。
+        const near = findNearPlaceholders(u.text, map);
+        if (near.length) {
+          res.nearPlaceholders = res.nearPlaceholders || [];
+          for (const item of near) {
+            if (!res.nearPlaceholders.some((x) => x.found === item.found)) {
+              res.nearPlaceholders.push(item);
+            }
+          }
+        }
       }
       res.mappingUsed = found.sources.join(', ');
       res.mappingVia = found.via;
@@ -427,6 +441,23 @@ async function main() {
     );
   }
 
+  // B2：近似占位符（被模型改坏但能猜出原型）。只报候选，不改内容。
+  const withNear = results.filter((r) => r.nearPlaceholders && r.nearPlaceholders.length);
+  if (withNear.length) {
+    const uniq = new Map();
+    for (const r of withNear) {
+      for (const item of r.nearPlaceholders) if (!uniq.has(item.found)) uniq.set(item.found, item);
+    }
+    process.stdout.write(
+      `\n⚠ 有 ${uniq.size} 种「疑似被改坏的占位符」未参与还原（不做自动替换）：\n`
+      + [...uniq.values()].slice(0, 10).map((x) => `     ${x.found}  →  可能是 ${x.suggestion}`
+        + (x.resolvable ? '（映射里有，可还原）' : '（映射里也没有，需核对）')).join('\n')
+      + `${uniq.size > 10 ? `\n     …（共 ${uniq.size} 种）` : ''}\n`
+      + '  原因：全角冒号、多余空格、方括号等写法不匹配占位符规范。\n'
+      + '  处置：先用文本编辑器批量替换成上面「可能是」的形式，再跑一次 restore。\n',
+    );
+  }
+
   // 还原侧的两类警示：没还原的占位符、跨批次冲突。
   // 两者都必须在**有失败风险但退出码为 0** 时明确告知，否则用户会以为还原完好。
   const withUnresolved = results.filter((r) => r.unresolved && r.unresolved.length);
@@ -508,7 +539,12 @@ async function main() {
     fs.writeFileSync(opts.report, JSON.stringify({
       command: cmd, generatedAt: new Date().toISOString(),
       files: results.map((r) => ({ ...r, entities: r.entities })),
-      summary: { total: results.length, failed: failed.length, replaced: totalReplaced, restored: totalRestored },
+      summary: {
+        total: results.length, failed: failed.length,
+        replaced: totalReplaced, restored: totalRestored,
+        // B2：被模型改坏、未参与还原的占位符（只报告，从不自动替换）
+        nearPlaceholders: results.reduce((s, r) => s + (r.nearPlaceholders?.length || 0), 0),
+      },
       // ISSUES#4/#3：机器可读的边界说明。还原对 OOXML 只保证内容等价不保证
       // 字节一致（原文件可能把中文存成 XML 数字实体，还原后写成直接字符）；
       // skippedGeneric 汇总在 files[].skippedGeneric 里。

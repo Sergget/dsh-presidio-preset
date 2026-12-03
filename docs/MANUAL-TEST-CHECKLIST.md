@@ -143,24 +143,27 @@ run 拆分、修订、批注、文本框等问题。
 
 ## C. GUI 打包（**阻塞发布**）
 
-只跑通过开发模式，electron-builder **尚未接入**——`packages/gui/package.json`
-里目前只有 `start`，没有打包脚本。所以这一步不是"跑个命令验收"，
-而是要先把打包配置补上。
+打包配置已补齐（`electron-builder.yml` + `scripts/stage-runtime.mjs`），
+但**产物尚未在干净机器上实测**。以下前两项是配置项（已完成，需复核），
+其余是必须人工做的验收。
 
-- [ ] 加 `electron-builder` 依赖与 `build` 配置（`win.target`: `nsis` + `portable`）
-- [ ] 加 `scripts.dist`：`electron-builder --win`
-- [ ] 确认 `@dsh-pii/core` 被正确打进 asar（它是 workspace 包，
-      默认不会进 node_modules，需要 `extraResources` 或预先 bundle）
-- [ ] 产出绿色版目录与 NSIS 安装包
+- [x] 加 `electron-builder` 依赖与 `electron-builder.yml`（`win.target`: `nsis` + `portable`）
+- [x] 加 `scripts.dist` / `dist:portable` / `dist:dir`
+- [x] `@dsh-pii/core` 通过 `stage-runtime.mjs` 复制进 `node_modules`，进 asar
+- [x] `worker.cjs` 配进 `asarUnpack`，主进程按 `app.asar.unpacked` 路径回退
+- [ ] 产出绿色版目录与 NSIS 安装包（本地跑 `npm --workspace @dsh-pii/gui run dist`）
+- [ ] 检查产物体积与内容：解压 `resources/app.asar`，确认 `node_modules/@dsh-pii/core`
+      存在且 `src/main/worker.cjs` 在 `app.asar.unpacked/` 下
 - [ ] **在一台没装 Node、没装 Electron 的干净 Windows 上**：
   - [ ] 双击能启动
   - [ ] 完整跑一遍 A2→A7
   - [ ] 处理一个中文路径 + 空格路径的 docx
+  - [ ] 点「开始脱敏」真能跑出结果（不是只看窗口能开——worker 路径错了就卡在这）
 - [ ] 卸载后无残留注册表项（NSIS 版）
 
-> 已知需要处理的问题：`main` 里 `require('node:worker_threads')` 创建 worker
-> 时用的是绝对路径 `worker.cjs`，打包进 asar 后路径会变，worker 可能起不来。
-> 验收时必须实测「开始脱敏」按钮是否真能跑（不是只看窗口能开）。
+> 已处理的坑：`worker.cjs` 原先用绝对路径创建 worker，进 asar 后会起不来。
+> 现在 `index.cjs` 优先取 `app.asar.unpacked/src/main/worker.cjs`，开发模式回退原路径。
+> 但**必须实测**「开始脱敏」按钮——这条路径只有真跑过才算数。
 
 ---
 

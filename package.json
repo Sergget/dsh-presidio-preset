@@ -12,7 +12,7 @@
     "test:normalize": "node tests/normalize-sep.mjs",
     "test:doc": "node tests/doc/roundtrip.mjs && node tests/doc/ooxml.mjs && node tests/doc/xls.mjs && node tests/doc/fidelity.mjs && node tests/doc/readonly.mjs && node tests/doc/paths.mjs && node tests/doc/real-corpus.mjs && node tests/doc/docprops.mjs && node tests/doc/rich-si.mjs",
     "test:plugin": "node tests/js/plugin_terms.mjs plugins/dsh-presidio-pii/lib/terms.js && node tests/js/plugin_unified.mjs && node tests/js/plugin_display.mjs plugins/dsh-presidio-pii/lib/guard.js && node tests/js/plugin_jobs.mjs plugins/dsh-presidio-pii/lib/guard.js",
-    "test:cli": "node tests/cli/integration.mjs && node tests/cli/mapping-workflow.mjs && node tests/cli/mapping-crypto.mjs",
+    "test:cli": "node tests/cli/integration.mjs && node tests/cli/mapping-workflow.mjs && node tests/cli/mapping-crypto.mjs && node tests/cli/placeholder-precheck.mjs",
     "test:gui": "node tests/gui/worker.mjs",
     "check:sync": "node tools/check-engine-sync.mjs",
     "test": "npm run test:engine && npm run test:normalize && npm run test:quality && npm run test:recall && npm run test:perf && npm run test:doc && npm run test:cli && npm run test:gui && npm run test:plugin && npm run check:sync",

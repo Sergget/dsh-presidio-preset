@@ -366,6 +366,31 @@ try {
   check('错误口令提示解密失败',
     JSON.stringify(r14c.messages).includes('解密失败'), JSON.stringify(r14c.messages).slice(0, 200));
 
+  // section 15: B2 写侧占位符预检——改坏的占位符要上报，且不自动替换
+  console.log('\n[占位符预检]');
+  const d15 = path.join(tmp, 'near');
+  fs.mkdirSync(d15, { recursive: true });
+  const f15 = path.join(d15, 'broken.txt');
+  // 产物模拟：占位符被模型改成全角冒号，另有一处合规
+  fs.writeFileSync(f15, '联系 ⟦PII：PERSON:0001⟧ 与 ⟦PII:PERSON:0002⟧\n', 'utf8');
+  const map15 = path.join(d15, 'broken.txt.mapping.csv');
+  fs.writeFileSync(map15,
+    'idx,ptype,placeholder,original\r\n'
+    + '0,PERSON,⟦PII:PERSON:0001⟧,钟丽娜\r\n'
+    + '1,PERSON,⟦PII:PERSON:0002⟧,周涛\r\n', 'utf8');
+  const r15 = await runWorker('restore', [f15]);
+  const m15 = r15.messages.find((m) => m.kind === 'file');
+  check('合规占位符仍被还原', m15?.restored === 1, JSON.stringify(m15));
+  check('改坏的占位符被上报', m15?.nearPlaceholders?.length === 1,
+    JSON.stringify(m15?.nearPlaceholders));
+  check('上报内容含规范建议',
+    m15?.nearPlaceholders?.[0]?.suggestion === '⟦PII:PERSON:0001⟧',
+    JSON.stringify(m15?.nearPlaceholders?.[0]));
+  const out15 = path.join(d15, 'broken-restored', 'broken.txt');
+  const txt15 = fs.existsSync(out15) ? fs.readFileSync(out15, 'utf8') : '';
+  check('工具不自动替换改坏的占位符', txt15.includes('⟦PII：PERSON:0001⟧'), JSON.stringify(txt15));
+  check('合规的那处已还原原文', txt15.includes('周涛'), JSON.stringify(txt15));
+
 console.log(`\nGUI_WORKER ${pass} passed, ${failures.length} failed`);
 if (failures.length) {
   failures.forEach((f) => console.log(`  - ${f}`));

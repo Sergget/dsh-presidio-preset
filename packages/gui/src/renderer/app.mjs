@@ -11,9 +11,18 @@ const state = {
   mappingSource: null,  // CLI --mapping 对齐（还原页）
 };
 
+// 把任意文本安全地插入 innerHTML。
+// 占位符与文件名都可能来自用户文件，含 < > & 时必须转义，否则会被当成标签。
+function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 // ISSUES#5：白名单文本框 → 数组（每行一条，trim 去空）
-function parseWhitelist(id) {
-  const raw = $(id)?.value ?? '';
+function parseWhitelist(id) {  const raw = $(id)?.value ?? '';
   const items = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (items.length > 500) {
     // 静默截断比报错更糟：用户贴 600 行会无感知丢 100 条
@@ -228,6 +237,21 @@ function showSummary(sum) {
         + `<code>${sample}</code>${total > 5 ? ' …' : ''}<br>`
         + `常见原因：这份文件用的是别的批次的映射，或大模型改坏了占位符格式。`
         + `可把文件放回脱敏输出目录再试（会自动按祖先目录找映射）。`
+        + `</div>`;
+    }
+    // B2：被模型改坏的占位符（全角冒号/空格/方括号）——既不命中还原，
+    // 也不进上面的统计。只给候选，由用户自己改，工具不替他猜。
+    const nearList = collected.flatMap((f) => f.nearPlaceholders || []);
+    const uniqNear = [...new Map(nearList.map((x) => [x.found, x])).values()];
+    if (uniqNear.length) {
+      html += `<div class="hint warn">`
+        + `<strong>另有 ${uniqNear.length} 种占位符写法不规范，未参与还原：</strong><br>`
+        + uniqNear.slice(0, 5).map((x) => `<code>${escapeHtml(x.found)}</code> → 可能是 `
+          + `<code>${escapeHtml(x.suggestion)}</code>${x.resolvable ? '（映射里有）' : '（映射里也没有）'}`)
+          .join('<br>')
+        + `${uniqNear.length > 5 ? '<br>…' : ''}<br>`
+        + `工具不会自动替换这类写法——猜错等于把别人的资料填进你的文件。`
+        + `确认无误后可手动替换成规范形式再跑一次。`
         + `</div>`;
     }
   }

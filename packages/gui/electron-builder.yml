@@ -1,0 +1,53 @@
+# electron-builder 打包配置
+#
+# 两个必须特别处理的点（都是 asar 引出的）：
+#   1. worker.cjs 要进 asarUnpack——worker_threads 不能从 asar 归档里加载脚本
+#   2. @dsh-pii/core 是 workspace 包，靠 scripts/stage-runtime.mjs 先复制进
+#      packages/gui/node_modules/@dsh-pii/core，否则产物里没有它
+#
+# 打包产物不含任何用户数据：.pii-mappings/、映射 CSV、日志一律排除。
+
+appId: com.dsh.pii-tool
+productName: PII 脱敏工具
+copyright: Copyright © 2026
+
+directories:
+  output: dist
+  buildResources: build
+
+# 只打必要的东西进 asar，避免把仓库其它包和测试夹具带进去
+files:
+  - src/**/*
+  - package.json
+  - '!**/*.map'
+  - '!**/.pii-mappings/**'
+  - '!**/*.mapping.csv'
+  - '!**/debug.log'
+
+# worker 与原生依赖必须解包（worker_threads 无法从 asar 内加载）
+asarUnpack:
+  - src/main/worker.cjs
+
+# 不重新编译原生模块：本项目没有需要编译的依赖
+npmRebuild: false
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  artifactName: '${productName}-${version}-${arch}.${ext}'
+
+nsis:
+  oneClick: false                 # 给用户选安装目录的机会
+  perMachine: false               # 默认仅当前用户，免管理员权限
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: PII 脱敏工具
+  # 卸载时保留 %APPDATA% 下的用户数据（内有映射库），不静默删除
+  deleteAppDataOnUninstall: false
+
+portable:
+  artifactName: '${productName}-${version}-portable.${ext}'
