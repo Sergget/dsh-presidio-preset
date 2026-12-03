@@ -95,6 +95,26 @@ ipcMain.handle('dialog:chooseOutput', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 
+/** 选择映射来源（CLI --mapping 对齐）：映射 .csv 文件或 .pii-mappings 目录。 */
+ipcMain.handle('dialog:chooseMapping', async () => {
+  const r = await dialog.showOpenDialog(mainWindow, {
+    title: '选择映射来源（.mapping.csv 文件或 .pii-mappings 目录）',
+    properties: ['openFile', 'openDirectory'],
+    filters: [{ name: '映射文件/目录', extensions: ['csv'] }],
+  });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+/** 选择自定义规则文件（CLI --rules 对齐）：JSON 正则规则。 */
+ipcMain.handle('dialog:chooseRulesFile', async () => {
+  const r = await dialog.showOpenDialog(mainWindow, {
+    title: '选择自定义规则文件（JSON）',
+    properties: ['openFile'],
+    filters: [{ name: 'JSON 规则', extensions: ['json'] }],
+  });
+  return r.canceled ? null : r.filePaths[0];
+});
+
 /** 在资源管理器中打开目录。 */
 ipcMain.handle('shell:openPath', async (_evt, target) => {
   if (typeof target !== 'string' || !target) return false;
@@ -106,10 +126,15 @@ ipcMain.handle('shell:openPath', async (_evt, target) => {
 
 /**
  * 启动批量任务。实际工作交给 worker，进度通过同一个 channel 回传。
- * @param {'redact'|'restore'} mode
- * @param {{files: string[], outDir: string|null, whitelist: string[]}} payload
+ * @param {'redact'|'scan'|'restore'} mode
+ * @param {{files: string[], outDir: string|null, whitelist: string[], mappingSource?: string|null, rulesFile?: string|null}} payload
  */
 ipcMain.handle('task:start', async (evt, mode, payload) => {
+  // 渲染进程传来的 mode 不做白名单校验就会直接进 workerData——
+  // 拼错或被注入一个陌生值只会得到「不支持的格式 」这类费解报错。
+  if (!['redact', 'scan', 'restore'].includes(mode)) {
+    throw new Error(`未知任务模式: ${String(mode)}`);
+  }
   const { Worker } = require('node:worker_threads');
   const workerPath = path.join(HERE, 'worker.cjs');
   const worker = new Worker(workerPath, {

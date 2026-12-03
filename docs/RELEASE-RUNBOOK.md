@@ -23,7 +23,7 @@
 
 ## 1. 发布前检查
 
-一条命令跑全部（24 套，23 个测试文件 + 1 个副本一致性检查）：
+一条命令跑全部（27 套，26 个测试文件 + 1 个副本一致性检查）：
 
 ```powershell
 npm test
@@ -50,7 +50,7 @@ node tests/perf.mjs                         # PERF 4 passed：防 O(n²) 回归
 # 1.3 CLI 与 GUI
 node tests/cli/integration.mjs              # 56 项：往返、批量、三种输出模式、退出码
 node tests/cli/mapping-workflow.mjs         # 39 项：大模型改名换目录→还原、跨批次重号、覆盖写回
-node tests/gui/worker.mjs                   # 47 项：GUI 业务逻辑（含目录输入、逐文件计数）
+node tests/gui/worker.mjs                   # 54 项：GUI 业务逻辑（含目录输入、逐文件计数）
 
 # 1.4 插件层与引擎内其余测试
 node tests/node/extended-fields.mjs         # NODE_EXTENDED_FIELDS_PASS 12

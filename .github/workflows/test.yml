@@ -1,0 +1,92 @@
+name: test
+
+# 全量回归：引擎等价 / 归一化 / 文档层 / CLI / GUI worker / 插件层 / 副本一致性。
+#
+# 为什么只在 windows-latest 跑：项目明确 Windows only（PLAN-productization §9 D0），
+# GUI 是 Electron 22 + ndb，文档层文件名/路径用例也按 Windows 语义写。
+# 加 Ubuntu matrix 只会带来一堆与产品无关的红灯。
+#
+# 为什么不需要 npm ci 的完整依赖树：核心引擎零 npm 依赖，测试只用到
+# fflate / xlsx / pdfjs-dist / word-extractor 四个包，且 xlsx 走 vendor 里的 tgz。
+
+on:
+  push:
+    branches: [master, main, 'refactor/**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # 同一分支连续推送时取消前一次，避免排队堆积
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 引擎等价基线（golden 57）
+        run: npm run test:engine
+
+      - name: 归一化边界
+        run: npm run test:normalize
+
+      - name: 识别质量与召回
+        run: |
+          npm run test:quality
+          npm run test:recall
+
+      - name: 性能防回归
+        run: npm run test:perf
+
+      - name: 文档层（含 docProps 与富文本）
+        run: npm run test:doc
+
+      - name: CLI 端到端与映射工作流
+        run: npm run test:cli
+
+      - name: GUI worker 逻辑
+        run: npm run test:gui
+
+      - name: 插件层
+        run: npm run test:plugin
+
+      - name: core 与插件副本一致性
+        run: npm run check:sync
+
+  # 发布前的手工门禁无法在 CI 复现（GUI 窗口交互、真实 Word 文档、打包产物），
+  # 这里只做静态检查，提醒这些项仍待人工执行。
+  docs-reminder:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检查新增测试是否都接进了 npm test
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $scripts = ($pkg.scripts.PSObject.Properties | ForEach-Object { $_.Value }) -join ' '
+          $root = (Get-Location).Path
+          $missing = @()
+          Get-ChildItem tests -Recurse -Filter *.mjs |
+            Where-Object { $_.Name -notlike '*probe*' } |
+            ForEach-Object {
+              $rel = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+              if ($scripts -notmatch [regex]::Escape($rel)) { $missing += $rel }
+            }
+          if ($missing.Count -gt 0) {
+            Write-Host '以下测试没有被 npm test 引用（新增测试必须接入，否则回归兜不住）：'
+            $missing | ForEach-Object { Write-Host "  - $_" }
+            exit 1
+          }
+          Write-Host '所有测试均已接入 npm test'

@@ -448,7 +448,11 @@ function makePersonRecognizer() {
             probe = name;
           }
           if (![...probe].every(isCjk)) continue;
-          if ([...probe].slice(1).some((c) => NON_NAME_CHARS.has(c) && c !== "一")) continue;
+          // ISSUES#1 方案B：第二字是数字字（张三/李四/王五）不再在此一刀切。
+          // 但独立出现仍要求右侧边界安全——右侧贴 CJK（「张三负责」）时
+          // 要么是谓语一部分（golden #18），要么是机构名中段，一律拒绝；
+          // 右侧是标点/空格/行尾才视为姓名。
+          if ([...probe].slice(1).some((c) => NON_NAME_CHARS.has(c) && !NUMBER_CHARS.has(c) && c !== "一")) continue;
           if (PERSON_STOPWORDS.has(probe)) continue;
           if (length === 3 && probe.length === 3 && PERSON_STOPWORDS.has(probe.slice(0, 2))) continue;
           const endEarly = i + name.length;
@@ -479,11 +483,17 @@ function makePersonRecognizer() {
 
           if (!leftContextOk(text, i)) {
             const left = text.slice(Math.max(0, i - 2), i);
+            // ISSUES#1 方案B：两字数字字名（张三/李四）在角色词引导下也放行。
+            // 与 3 字名同条件：右侧不能贴 CJK（句尾视同安全，防「张三负责」吞谓语）、
+            // 过停用词表、并补量词闸——「任何人」「每一个」这类量词短语
+            // 的第二字也是数字字，必须拦（对齐上方 probe[1]==='一' 的闸）。
+            const isDigitSecondName = length === 2 && NUMBER_CHARS.has(probe[1]);
             const weakRoleOk = ["员工", "职员", "同事", "客户", "联系人"].includes(left)
-              && length === 3 && end < n && !isCjk(text[end])
+              && (length === 3 || isDigitSecondName) && (end >= n || !isCjk(text[end]))
               && ![...probe.slice(1)].some((c) => NON_NAME_CHARS.has(c))
               && !PERSON_STOPWORDS.has(probe)
-              && !(probe.length === 3 && PERSON_STOPWORDS.has(probe.slice(0, 2)));
+              && !(probe.length === 3 && PERSON_STOPWORDS.has(probe.slice(0, 2)))
+              && !(isDigitSecondName && ('任何某每'.includes(text[i - 3] ?? '') || NUMBER_CHARS.has(text[i - 3] ?? '')));
             if (!weakRoleOk) continue;
           }
           if (bounds !== null) {
@@ -495,6 +505,10 @@ function makePersonRecognizer() {
           } else {
             // 3 字名只在后面是标点/句末时采纳，避免 "李明开" 吞掉谓语
             if (length === 3 && end < n && isCjk(text[end])) continue;
+            // ISSUES#1 方案B：两字数字字名（张三）独立出现时同 3 字名规则——
+            // 右侧贴 CJK 要么吞谓语（golden #18「由张三负责」）要么是机构
+            // 中段，一律拒绝；右侧标点/空格/句尾才视为姓名。
+            if (length === 2 && NUMBER_CHARS.has(probe[1]) && end < n && isCjk(text[end])) continue;
           }
           out.push(new RecognizerResult(i, end, "PERSON", 0.75, "ChinesePersonRecognizer"));
           break;
@@ -552,7 +566,12 @@ function makeRosterPersonRecognizer() {
           items.push([s, s + core.length]);
           pos += part.length;
         }
-        if (!ok || items.length < 3) continue;
+        if (!ok) continue;
+        // ISSUES#1：全两字名（含张三/李四这类数字字名）的短名单也要覆盖。
+        // ≥3 项的要求保持不变；2 项名单只在「每项都是两字名」时放行——
+        // 长名/复姓误切时通常只剩零散残段，不会恰好凑成两个合格两字名。
+        const minItems = items.every(([s, e]) => e - s === 2) ? 2 : 3;
+        if (items.length < minItems) continue;
         for (const [s, e] of items) {
           out.push(new RecognizerResult(s, e, "PERSON", 0.80, "ChineseRosterPersonRecognizer"));
         }
@@ -645,7 +664,7 @@ function makeLocationRecognizer(assets) {
 const ORG_SUFFIX = "(市委|省委|县委|区委|纪委|股份有限公司|有限责任公司|有限公司|公司|集团|大学|学院|医院|银行|" +
   "管理委员会|委员会|管理局|办公厅|办公室|研究院|研究所|事务所|" +
   "信息中心|服务中心|管理中心|指挥中心|政务中心|大数据中心|" +
-  "派出所|办事处|管理处|局|厅|委|办|部|院)";
+  "派出所|办事处|管理处|室|处|局|厅|委|办|部|院)";
 const RE_ORG = new RegExp("([一-龥（）()·]{2,14}?)" + ORG_SUFFIX, "g");
 const ORG_RIGHT_OK = new Set("的等和与及、，。；：）】》」』\"'");
 const ORG_BODY_TAIL_BAD = new Set("的和与及或等各每该本此其这那哪些上下内外中前后可不为无");
@@ -733,7 +752,12 @@ function makeOrganizationRecognizer() {
           // 等，body 含 2-3 字且首字为行政层级字）后接动词谓语是公文高频句式
           // （"市民政局牵头落实"）——此类强模式无视右边界 CJK，直接采纳。
           const strongMunicipal = /^[县市省区乡镇][一-龥]{1,3}$/.test(stripLeading(bodyRaw, FUNCTION_CHARS));
-          if (!strongMunicipal) continue;
+          // ISSUES#3：通用部门名（监察室/采购部等）命中 GENERIC 集合时不受右边界
+          // 拒绝——它们会被 skip 标记、不参与替换，只用于可观测报告；right-CJK
+          // 闸本来就是为"误把正文当机构"设的，对零风险的 skip 项没有必要。
+          const isGenericName = ORG_GENERIC_NAMES.has(text.slice(m.index, end)) ||
+            ORG_GENERIC_NAMES.has(stripLeading(bodyRaw, FUNCTION_CHARS) + suffix);
+          if (!strongMunicipal && !isGenericName) continue;
         }
         const body0 = stripLeading(bodyRaw, FUNCTION_CHARS);
         if (body0.length < 2 || ORG_BODY_BLACKLIST.has(body0)) continue;
@@ -764,7 +788,17 @@ function makeOrganizationRecognizer() {
         let start = m.index + (bodyRaw.length - body0.length) + verbStrip;
         start = trimOrgStart(body, start, end, tokens);
         if (text.slice(start, suffixStart).length < 2) continue;
-        if (ORG_GENERIC_NAMES.has(text.slice(start, end))) continue;
+        // ISSUES#3：通用部门名（采购部/综合处…）默认不脱是**设计意图**——
+        // 职能词不是个人信息，脱掉反而降低可读性。但静默 continue 不可观测，
+        // 用户看到「财务部脱了、采购部没脱」会以为工具出了 bug。
+        // 改为带 skippedGeneric 标记加入结果：engine 在 redact() 里收集进
+        // skipped_generic 报告后剔除，不参与替换，golden 行为不变。
+        if (ORG_GENERIC_NAMES.has(text.slice(start, end))) {
+          out.push(new RecognizerResult(start, end, "ORGANIZATION", 0.0,
+            "ChineseOrganizationRecognizer"));
+          out[out.length - 1].skippedGeneric = text.slice(start, end);
+          continue;
+        }
         if (bounds !== null && !bounds.has(start)) continue;
         out.push(new RecognizerResult(start, end, "ORGANIZATION", 0.80, "ChineseOrganizationRecognizer"));
       }

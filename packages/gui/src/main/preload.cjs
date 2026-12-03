@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('api', {
   openFiles: () => ipcRenderer.invoke('dialog:openFiles'),
   openFolder: () => ipcRenderer.invoke('dialog:openFolder'),
   chooseOutput: () => ipcRenderer.invoke('dialog:chooseOutput'),
+chooseMapping: () => ipcRenderer.invoke('dialog:chooseMapping'),
+chooseRulesFile: () => ipcRenderer.invoke('dialog:chooseRulesFile'),
   openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
   startTask: (mode, payload) => ipcRenderer.invoke('task:start', mode, payload),
   pathForFile,

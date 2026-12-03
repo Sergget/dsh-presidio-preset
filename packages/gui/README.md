@@ -7,14 +7,18 @@ Electron 外壳 + `@dsh-pii/core`。给不写命令行的用户一个「拖进�
 ```
 src/
 ├── main/
-│   ├── index.mjs     主进程：窗口、IPC、对话框
-│   ├── preload.mjs   最小白名单桥（渲染进程拿不到 fs/electron）
-│   └── worker.mjs    批量任务执行体（worker_threads，UI 不冻结）
+│   ├── index.cjs     主进程：窗口、IPC、对话框
+│   ├── preload.cjs   最小白名单桥（渲染进程拿不到 fs/electron）
+│   └── worker.cjs    批量任务执行体（worker_threads，UI 不冻结）
 └── renderer/
     ├── index.html    界面骨架
     ├── style.css     样式
     └── app.mjs       交互逻辑（不含任何识别/解析）
 ```
+
+> 主进程与 worker **必须是 `.cjs`**（Electron 22 主进程不支持 ESM，原因见
+> `LAUNCH-NOTES.md`）；渲染进程的 `app.mjs` 是 ESM。别被「业务逻辑在
+> `worker.mjs`」这类旧文档误导——文件早已改名。
 
 ## 职责边界（重要）
 
@@ -52,9 +56,9 @@ npx electron packages/gui
 **根因**：本机是受限执行环境（无交互式桌面会话）。Electron 的 GUI 子系统
 无法初始化——`ready` 事件不触发，进一步禁用软件光栅化直接段错误。
 
-**这不是代码缺陷**：业务逻辑全部隔离在 `worker.mjs`，不依赖 Electron，
-已由 `tests/gui/worker.mjs` 的 28 项测试独立跑通（脱敏、还原、映射、掩码预览、
-只读检测、批量错误隔离、不支持格式报错）。
+**这不是代码缺陷**：业务逻辑全部隔离在 `worker.cjs`，不依赖 Electron，
+已由 `tests/gui/worker.mjs` 的 54 项测试独立跑通（脱敏、还原、映射、掩码预览、
+只读检测、scan 模式、白名单、批量错误隔离、不支持格式报错）。
 
 要在有桌面的 Windows 上完成验证，执行：
 

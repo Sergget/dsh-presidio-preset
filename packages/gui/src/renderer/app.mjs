@@ -5,9 +5,23 @@
 
 const state = {
   mode: 'redact',
-  files: { redact: [], restore: [] },
+  files: { redact: [], restore: [], scan: [] },
   outDir: { redact: null, restore: null },
+  rulesFile: null,      // CLI --rules 对齐
+  mappingSource: null,  // CLI --mapping 对齐（还原页）
 };
+
+// ISSUES#5：白名单文本框 → 数组（每行一条，trim 去空）
+function parseWhitelist(id) {
+  const raw = $(id)?.value ?? '';
+  const items = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (items.length > 500) {
+    // 静默截断比报错更糟：用户贴 600 行会无感知丢 100 条
+    window.alert(`白名单条目过多（${items.length} 条），仅保留前 500 条。`);
+    items.length = 500;
+  }
+  return items;
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -38,23 +52,30 @@ function addFiles(mode, paths) {
   syncButtons();
 }
 
+function modeLabel(mode) {
+  return mode === 'redact' ? '脱敏' : mode === 'scan' ? '检测' : '还原';
+}
+
 function syncButtons() {
-  for (const mode of ['redact', 'restore']) {
+  for (const mode of ['redact', 'restore', 'scan']) {
     const btn = $(`start-${mode}`);
+    if (!btn) continue;
     btn.disabled = state.files[mode].length === 0;
     btn.textContent = state.files[mode].length
-      ? `开始${mode === 'redact' ? '脱敏' : '还原'}（${state.files[mode].length} 项）`
-      : `开始${mode === 'redact' ? '脱敏' : '还原'}`;
+      ? `开始${modeLabel(mode)}（${state.files[mode].length} 项）`
+      : `开始${modeLabel(mode)}`;
   }
 }
 
 $('pick-redact').addEventListener('click', () => pickFiles('redact'));
 $('pick-folder-redact').addEventListener('click', () => pickFolder('redact'));
+$('pick-scan').addEventListener('click', () => pickFiles('scan'));
+$('pick-folder-scan').addEventListener('click', () => pickFolder('scan'));
 $('pick-restore').addEventListener('click', () => pickFiles('restore'));
 $('pick-folder-restore').addEventListener('click', () => pickFolder('restore'));
 
 // ── 拖拽 ────────────────────────────────────────────────────────────────────
-for (const mode of ['redact', 'restore']) {
+for (const mode of ['redact', 'restore', 'scan']) {
   const zone = $(`drop-${mode}`);
   zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
   zone.addEventListener('dragleave', () => zone.classList.remove('over'));
@@ -98,6 +119,24 @@ function renderOutDir(mode) {
     el.classList.add('hidden');
   }
 }
+
+// ── 规则文件 / 映射来源选择（CLI --rules / --mapping 对齐）─────────────────
+$('pick-rules-redact').addEventListener('click', async () => {
+  const p = await window.api.chooseRulesFile();
+  if (p) { state.rulesFile = p; $('rules-file-redact-path').textContent = p; }
+});
+$('clear-rules-redact').addEventListener('click', () => {
+  state.rulesFile = null;
+  $('rules-file-redact-path').textContent = '未选择';
+});
+$('pick-mapping-restore').addEventListener('click', async () => {
+  const p = await window.api.chooseMapping();
+  if (p) { state.mappingSource = p; $('mapping-source-path').textContent = p; }
+});
+$('clear-mapping-restore').addEventListener('click', () => {
+  state.mappingSource = null;
+  $('mapping-source-path').textContent = '自动查找（产物旁 / 祖先 .pii-mappings）';
+});
 
 // ── 执行任务 ────────────────────────────────────────────────────────────────
 function resetUI(mode) {
@@ -149,16 +188,18 @@ function showSummary(sum) {
       ? `失败：${f.error}`
       : f.status === 'readonly'
         ? '仅检测（不回写）'
-        : f.status === 'redacted'
-          ? `已脱敏 ${f.replaced} 处`
-          : `已还原 ${f.restored} 处${f.unresolved?.length ? `，${f.unresolved.length} 种未还原` : ''}`;
+        : f.status === 'scanned'
+          ? `检测到 ${f.hits} 处${f.skippedGeneric && Object.keys(f.skippedGeneric).length ? `，另有 ${Object.values(f.skippedGeneric).reduce((s, v) => s + v, 0)} 处通用职能词按设计未计` : ''}`
+          : f.status === 'redacted'
+            ? `已脱敏 ${f.replaced} 处`
+            : `已还原 ${f.restored} 处${f.unresolved?.length ? `，${f.unresolved.length} 种未还原` : ''}`;
     li.append(name, status);
     list.append(li);
   }
 
   const parts = [`成功 ${sum.ok} / 共 ${sum.total}`];
   if (sum.failed) parts.push(`失败 ${sum.failed}`);
-  if (sum.replaced) parts.push(`脱敏 ${sum.replaced} 处`);
+  if (sum.replaced) parts.push(`${state.mode === 'scan' ? '命中' : '脱敏'} ${sum.replaced} 处`);
   if (sum.restored) parts.push(`还原 ${sum.restored} 处`);
   const types = Object.entries(sum.entities || {}).map(([k, v]) => `${k} ${v}`).join(' · ');
 
@@ -224,6 +265,18 @@ for (const mode of ['redact', 'restore']) {
   });
 }
 
+// ISSUES#5：scan 模式只读不写，无覆盖确认、无输出目录
+$('start-scan').addEventListener('click', async () => {
+  collected = [];
+  resetUI('scan');
+  await window.api.startTask('scan', {
+    files: state.files.scan,
+    outDir: null,
+    overwrite: false,
+    whitelist: parseWhitelist('whitelist-scan'),
+  });
+});
+
 for (const mode of ['redact', 'restore']) {
   $(`start-${mode}`).addEventListener('click', async () => {
     const overwrite = $(`overwrite-${mode}`).checked;
@@ -241,11 +294,16 @@ for (const mode of ['redact', 'restore']) {
 
     collected = [];
     resetUI(mode);
+    // ISSUES#5：白名单来自每模式的 textarea（restore 页无白名单，置空）
+    const whitelist = mode === 'restore' ? [] : parseWhitelist(`whitelist-${mode}`);
     await window.api.startTask(mode, {
       files: state.files[mode],
       outDir: overwrite ? null : state.outDir[mode],
       overwrite,
-      whitelist: [],
+      whitelist,
+      // CLI 对齐：--rules（脱敏/检测）与 --mapping（还原）
+      rulesFile: mode === 'restore' ? null : state.rulesFile,
+      mappingSource: mode === 'restore' ? state.mappingSource : null,
     });
   });
 }

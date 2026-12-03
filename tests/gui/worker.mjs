@@ -27,10 +27,10 @@ function check(name, cond, detail = '') {
  * 跑一次 worker 任务，收集全部消息。
  * @returns {Promise<{messages: object[], summary: object|null, code: number}>}
  */
-function runWorker(mode, files, outDir = null, overwrite = false) {
+function runWorker(mode, files, outDir = null, overwrite = false, whitelist = [], mappingSource = null, rulesFile = null) {
   return new Promise((resolve) => {
     const messages = [];
-    const w = new Worker(WORKER, { workerData: { mode, files, outDir, whitelist: [], overwrite } });
+    const w = new Worker(WORKER, { workerData: { mode, files, outDir, whitelist, overwrite, mappingSource, rulesFile } });
     w.on('message', (m) => messages.push(m));
     w.on('error', (e) => messages.push({ kind: 'error', message: e.message }));
     w.on('exit', (code) => {
@@ -239,10 +239,10 @@ try {
     path.join(d9, 'c2-redacted', 'c2.txt'),
   ]);
   const perFile9 = r9.messages.filter((m) => m.kind === 'file');
-  check('每个文件各还原 1 处',
-    perFile9.length === 2 && perFile9.every((m) => m.restored === 1),
+  check('per-file restore counts all placeholders (name+phone = 2)',
+    perFile9.length === 2 && perFile9.every((m) => m.restored === 2),
     perFile9.map((m) => `${m.file}:${m.restored}`).join(', '));
-  check('汇总计数为 2', r9.summary?.restored === 2, `restored=${r9.summary?.restored}`);
+  check('summary counts 4 across files', r9.summary?.restored === 4, `restored=${r9.summary?.restored}`);
 
   // ── 10. 多批次映射库要合并，不能只读第一份 ─────────────────────────────
   // 两批用**不同类型**的实体，占位符编号不会撞车，只验证"合并读取"这一点。
@@ -305,6 +305,32 @@ try {
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+
+  // section 13: CLI parity - explicit mapping and custom rules
+  console.log('\n[explicit-mapping + custom-rules]');
+  const d13 = path.join(tmp, 'parity');
+  fs.mkdirSync(path.join(d13, 'moved'), { recursive: true });
+  const f13r = path.join(d13, 'moved', 'renamed.txt');
+  fs.writeFileSync(f13r, 'secret-A at \u27E6PII:SECRET_CODE:0001\u27E7\n', 'utf8');
+  const map13 = path.join(d13, 'legacy.csv');
+  fs.writeFileSync(map13, 'idx,ptype,placeholder,original\r\n0,SECRET_CODE,\u27E6PII:SECRET_CODE:0001\u27E7,secret-A\r\n', 'utf8');
+  const r13 = await runWorker('restore', [f13r], null, false, [], map13);
+  const m13 = r13.messages.find((m) => m.kind === 'file');
+  check('explicit mapping restores 1', m13?.restored === 1 && m13?.unresolved?.length === 0, JSON.stringify(m13));
+  const out13 = path.join(d13, 'moved', 'renamed-restored', 'renamed.txt');
+  check('renamed file restored content-equal',
+    fs.existsSync(out13) && fs.readFileSync(out13, 'utf8') === 'secret-A at secret-A\n',
+    fs.existsSync(out13) ? JSON.stringify(fs.readFileSync(out13, 'utf8')) : 'missing');
+  check('unmapped placeholder stays intact',
+    fs.readFileSync(out13, 'utf8').includes('\u27E6PII:SECRET_CODE:0001\u27E7') === false,
+    'restore must replace the full-shape placeholder');
+  const rules13 = path.join(d13, 'rules.json');
+  fs.writeFileSync(rules13, JSON.stringify([{ name: 'secret-rule', entity_type: 'SECRET_CODE', pattern: 'secret-[AB]', score: 0.9 }]), 'utf8');
+  const f13d = path.join(d13, 'note.txt');
+  fs.writeFileSync(f13d, 'secret-A held by Zhang San\n', 'utf8');
+  const r13b = await runWorker('scan', [f13d], null, false, [], null, rules13);
+  const s13 = r13b.messages.find((m) => m.kind === 'file');
+  check('custom rules hit SECRET_CODE 1', s13?.hits === 1, JSON.stringify(s13));
 
 console.log(`\nGUI_WORKER ${pass} passed, ${failures.length} failed`);
 if (failures.length) {

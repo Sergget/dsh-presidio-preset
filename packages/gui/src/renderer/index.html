@@ -14,6 +14,7 @@
 
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="redact" role="tab">脱敏</button>
+    <button class="tab" data-tab="scan" role="tab">检测</button>
     <button class="tab" data-tab="restore" role="tab">还原</button>
   </nav>
 
@@ -35,7 +36,34 @@
       <input type="checkbox" id="overwrite-redact">
       <span>覆盖写回原文件（<strong>不可撤销</strong>，不产生副本）</span>
     </label>
+    <div class="whitelist-box">
+      <label for="whitelist-redact">白名单（每行一条，命中的内容不脱敏）</label>
+      <textarea id="whitelist-redact" rows="3" placeholder="例如：&#10;张三&#10;内部项目代号"></textarea>
+    </div>
+    <div class="rules-box">
+      <label for="rules-file-redact">自定义规则文件（JSON 正则，可选）</label>
+      <div class="file-row">
+        <code id="rules-file-redact-path" class="muted">未选择</code>
+        <button id="pick-rules-redact" class="link">选择规则文件</button>
+        <button id="clear-rules-redact" class="link">清除</button>
+      </div>
+    </div>
     <button id="start-redact" class="primary" disabled>开始脱敏</button>
+  </section>
+
+  <!-- 检测页（ISSUES#5）：只统计不落盘 -->
+  <section id="panel-scan" class="panel">
+    <div id="drop-scan" class="dropzone">
+      <p class="drop-title">把文件或文件夹拖到这里（只检测，不修改任何文件）</p>
+      <p class="drop-hint">支持 txt / md / csv / json / xml / html / eml / rtf / docx / xlsx / pptx / pdf / doc / xls</p>
+      <button id="pick-scan">选择文件</button>
+      <button id="pick-folder-scan">选择文件夹</button>
+    </div>
+    <div class="whitelist-box">
+      <label for="whitelist-scan">白名单（每行一条，命中的内容不计数）</label>
+      <textarea id="whitelist-scan" rows="3" placeholder="例如：&#10;张三&#10;内部项目代号"></textarea>
+    </div>
+    <button id="start-scan" class="primary" disabled>开始检测</button>
   </section>
 
   <!-- 还原页 -->
@@ -55,6 +83,14 @@
       <input type="checkbox" id="overwrite-restore">
       <span>覆盖写回原文件（<strong>不可撤销</strong>，不产生副本）</span>
     </label>
+    <div class="rules-box">
+      <label for="mapping-source">映射来源（可选，大模型改了文件名/目录时手动指定）</label>
+      <div class="file-row">
+        <code id="mapping-source-path" class="muted">自动查找（产物旁 / 祖先 .pii-mappings）</code>
+        <button id="pick-mapping-restore" class="link">选择映射文件/目录</button>
+        <button id="clear-mapping-restore" class="link">恢复自动</button>
+      </div>
+    </div>
     <p class="warn">映射文件是还原的钥匙，请单独保管，<strong>不要</strong>和脱敏文件一起发给别人。</p>
     <button id="start-restore" class="primary" disabled>开始还原</button>
   </section>

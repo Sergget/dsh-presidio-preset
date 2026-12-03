@@ -28,6 +28,12 @@ export const PRIO = Object.freeze({
 function rr(start, end, entity_type, score) {
   return { start, end, entity_type, score };
 }
+/** 带扩展标记的重建：归一化坐标映射时保留 ISSUES#3 的 skippedGeneric 标记。 */
+function rrx(r, start, end) {
+  const o = rr(start ?? r.start, end ?? r.end, r.entity_type, r.score);
+  if (r.skippedGeneric) o.skipped_generic = r.skippedGeneric;
+  return o;
+}
 
 const ENGINE_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -149,7 +155,7 @@ export class Engine {
       for (const r of probeHits) {
         const [start, end] = norm.back(r.start, r.end);
         if (start < 0 || end > text.length || start >= end) continue;
-        mapped.push(rr(start, end, r.entity_type, r.score));
+        mapped.push(rrx(r, start, end));
       }
       results = rawHits.concat(mapped);
     } else {
@@ -258,6 +264,19 @@ export class Engine {
     }
 
     const restored = {}, entityCounts = {}, plan = [];
+    // 通用机构名跳过清单（ISSUES#3）：ORG_GENERIC_NAMES 命中项被识别器以
+    // skippedGeneric 标记带出（不替换），设计意图正确（部门名不是个人信息，
+    // 脱掉降低可读性），但必须可观测——否则用户看到「财务部脱了、采购部没脱」
+    // 只会以为工具出了 bug。这里收集去重后剔除，不参与替换。
+    const genericSkipped = {};
+    for (const res of results) {
+      if (res.skipped_generic) {
+        genericSkipped[res.skipped_generic] = (genericSkipped[res.skipped_generic] || 0) + 1;
+      }
+    }
+    if (Object.keys(genericSkipped).length) {
+      results = results.filter((r) => !r.skipped_generic);
+    }
     for (const res of results) {
       const ptype = res.entity_type;
       counters[ptype] = (counters[ptype] || 0) + 1;
@@ -290,6 +309,8 @@ export class Engine {
       text: outText, session_id: sid, doc_id: docId,
       n_replaced: plan.length, restored, entity_counts: entityCounts,
       n_whitelisted: skipped,
+      // ISSUES#3：因通用词被跳过的实体 {词: 次数}，空对象表示无跳过
+      skipped_generic: genericSkipped,
       // camelCase 别名，方便 JS 调用方
       sessionId: sid, docId, nReplaced: plan.length,
     };

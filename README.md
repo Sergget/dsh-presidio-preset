@@ -177,7 +177,7 @@ npx electron packages/gui
 
 > ⚠️ **窗口已验证，打包未做**：Electron 22 主进程在本机能启动（需指定可写的
 > `--user-data-dir`，见 [`packages/gui/LAUNCH-NOTES.md`](packages/gui/LAUNCH-NOTES.md)）。
-> 业务逻辑（`packages/gui/src/main/worker.cjs`）已隔离并通过 47 项测试；
+> 业务逻辑（`packages/gui/src/main/worker.cjs`）已隔离并通过 54 项测试；
 > electron-builder 打包**尚未执行**，因此还不能算可交付产品。
 
 ## 快速开始
@@ -185,7 +185,7 @@ npx electron packages/gui
 在 DSH 会话中，PII 防护插件装好后无需任何命令——工具结果自动脱敏。回归测试：
 
 ```bash
-npm test    # 24 套：引擎等价 / 归一化 / 文档层 / CLI / GUI / 插件 / 副本一致性
+npm test    # 27 套：引擎等价 / 归一化 / 文档层 / CLI / GUI / 插件 / 副本一致性
 ```
 
 单跑某套：
@@ -198,6 +198,11 @@ node tests/cli/integration.mjs           # CLI 端到端
 node tests/cli/mapping-workflow.mjs      # 大模型处理后还原、跨批次重号
 node tests/gui/worker.mjs                # GUI worker 逻辑
 node tests/js/plugin_unified.mjs         # 插件集成
+
+> ℹ️ **还原保证的是内容等价，不是字节一致。** 对 docx/xlsx 等 OOXML 文件，
+> 原文件可能把文本存成 XML 数字实体（如 `钟` 写成 `&#38047;`），还原后
+> 会写成直接字符——文本内容逐字相同（已由测试验证 111 个节点全等），
+> 但文件哈希会变。依赖文件哈希做比对的流程请注意这一边界。
 ```
 
 ## 自定义规则

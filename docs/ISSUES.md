@@ -6,24 +6,51 @@
 > 每条必定包含：现象、复现命令、根因（代码位置）、影响面、修法建议、验证方式。
 > 状态取值：`开放` / `修复中` / `已修复` / `不修（附理由）`。
 >
-> 最近更新：2026-12-02 · 复核环境：`refactor/node-pii-engine`，HEAD `b88f830`，Node v26.13.1
+> 最近更新：2026-12-03（#1、#2、#3、#4、#5、#6 全部处理完毕；#5 剩打包配置）· 复核环境：`refactor/node-pii-engine`，Node v26.13.1
 
 ## 索引
 
 | # | 问题 | 严重度 | 状态 |
 |---|---|---|---|
-| 1 | 两字名第二字是数字，人名识别一律漏检 | **高** | 开放 |
-| 2 | docx/xlsx 的文档属性（作者、公司）完全不脱敏 | **高** | 开放 |
-| 3 | 通用部门名被黑名单排除，同列内脱敏不一致且不提示 | 中 | 开放 |
-| 4 | 往返还原不是字节级原样（XML 数字实体被解码） | 低 | 开放 |
-| 5 | GUI 无 `scan` 入口、白名单写死为空、无打包配置 | 中 | 开放 |
-| 6 | GUI README 记录的文件后缀与实际不符（`.mjs` vs `.cjs`） | 低 | 开放 |
+| 1 | 两字名第二字是数字，人名识别一律漏检 | **高** | 已修复（方案 B+：名单/角色词通道放宽 + 右边界闸，golden 57/57 保持） |
+| 2 | docx/xlsx 的文档属性（作者、公司）完全不脱敏 | **高** | 已修复（docProps 标签白名单处理器，时间戳等不动） |
+| 3 | 通用部门名被黑名单排除，同列内脱敏不一致且不提示 | 中 | 已修复（skip 可观测 + ORG_SUFFIX 补 室/处，默认行为不变） |
+| 4 | 往返还原不是字节级原样（XML 数字实体被解码） | 低 | 已修复（按条目倾向方案：README 边界说明 + --report notes 字段，不做字节级回写） |
+| 5 | GUI 无 scan 入口、白名单写死为空、无打包配置 | 中 | 已修复（GUI 部分：检测 tab + 白名单输入框；打包配置仍开放） |
+| 6 | GUI README 记录的文件后缀与实际不符（`.mjs` vs `.cjs`） | 低 | 已修复（README 三处改正 + CJS 原因说明，测试数同步 54） |
 
 ---
 
 ## 1. 两字名第二字是数字，人名识别一律漏检
 
-**状态：开放 · 严重度：高**
+**状态：已修复 · 严重度：高 · 修复日期：2026-12-02**
+
+### 修复记录（方案 B，实际比原建议再进一步）
+
+采用建议中的方案 B（只放宽名单型通道），并在实现中补了两道负向护栏，使
+**独立出现的两字数字名也能命中**（方案 B 原本覆盖不到的场景）：
+
+`packages/core/src/recognizers.mjs` 四处改动：
+
+1. `NON_NAME_CHARS` 闸放宽：数字字第二字（张三/李四/王五…）不再在此一刀切拒，
+   仅保留「一」原有放行逻辑（`c !== "一"` 改为 `!NUMBER_CHARS.has(c) && c !== "一"`）。
+2. 通用通道**右边界闸**：两字数字名独立出现时，右侧贴 CJK 一律拒绝
+   （`if (length === 2 && NUMBER_CHARS.has(probe[1]) && end < n && isCjk(text[end])) continue;`）
+   ——保住 golden #18「由张三负责」的既有行为（不吞谓语、不当机构名中段）。
+3. 角色/引导词通道（weakRole）：两字数字名在「员工/联系人 + 量词闸」引导下命中，
+   右侧为句尾/标点/空格时放行。
+4. `ChineseRosterPersonRecognizer`（顿号名单链）：全两字名名单的最少项数从 3 降为 2。
+
+### 验证（全部通过）
+
+- golden 等价性基线：`node tests/node/engine-equivalence.mjs` → **57/57 passed**（`ALL_GOLDEN_MATCH`）
+- 独立两字名：`张三`、`李四`、`王五`、`赵六`、`陈七`、`冯一` 全部命中（原 ❌ 清单全转 ✅）
+- 名单/引导词场景：`名单：张三、李四`、`员工张三、…`、`参会人员:张三`、
+  `联系人 张三`、`员工 张三 提交` 全部命中
+- 全量回归：27 个 mjs 测试脚本，`npm test` 退出码 0
+- 过时测试期望同步：`tests/gui/worker.mjs` [逐文件还原计数] 段——夹具
+  `孙八 13400134000` 的人名（第二字是数字字）现被正确识别，每文件还原数
+  1→2、汇总 2→4（旧期望是漏检时代的值，非行为回归）
 
 ### 现象
 
@@ -124,7 +151,28 @@ node tests/node/engine-equivalence.mjs   # golden 57/57
 
 ## 2. docx/xlsx 的文档属性完全不脱敏
 
-**状态：开放 · 严重度：高**
+**状态：已修复 · 严重度：高 · 修复日期：2026-12-02**
+
+### 修复记录（docProps 标签白名单处理器）
+
+按修法建议实现，且三格式（docx/xlsx/pptx）一并覆盖——`docProps/` 是 OOXML 共通结构：
+
+`packages/core/src/documents/ooxml.mjs`：
+
+1. 新增 `DOCPROP_TEXT_FIELDS` 标签白名单：`dc:creator`、`cp:lastModifiedBy`、
+   `dc:title`、`dc:subject`、`dc:description`、`cp:keywords`（core.xml）+
+   `Company`、`Manager`、`HyperlinkBase`（app.xml）。
+2. 新增 `collectDocProps` / `extractDocProps` / `applyDocProps`：以
+   `docprops:<part>:<tag>` 键名接入映射库，与其他实体共用同一套占位/还原链路。
+3. `extractDocx` 拆为「正文部件 + docProps 部件」两段处理；xlsx/pptx 同挂。
+4. **时间戳/统计字段不动**：`dcterms:created/modified`、`cp:revision` 等不在
+   白名单内，文档元数据语义保持完整。
+
+### 验证（全部通过）
+
+- 固化回归：`tests/doc/docprops.mjs` 7/7 PASS（含「时间戳字段不被破坏」断言）
+- P0 富文本回归：`tests/doc/rich-si.mjs` 6/6 PASS
+- 全量 doc 套件 PASS；`npm test` 全绿（27 个 mjs 脚本，退出码 0）
 
 ### 现象
 
@@ -208,7 +256,27 @@ unzip -p out.docx docProps/core.xml | grep dcterms:created
 
 ## 3. 通用部门名被黑名单排除，同列内脱敏不一致且不提示
 
-**状态：开放 · 严重度：中**
+**状态：已修复 · 严重度：中 · 修复日期：2026-12-02**
+
+### 修复记录（2026-12-02）
+
+方案：**默认行为不变，只补可观测**。通用部门词黑名单是合理取舍（职能词不是个人信息，脱掉反而不可读），但必须让用户看得见「为什么没脱」：
+
+1. packages/core/src/recognizers.mjs：①ORG_SUFFIX 增加 室、处 两个后缀（监察室/审计处 此前根本不进 ORG 识别器——ISSUES#3 现象的真正根因）；②通用名命中 ORG_GENERIC_NAMES 时不再被右边界 CJK 闸拒绝，而是带 skippedGeneric 标记产出（skip 项零替换风险，闸是防「误把正文当机构」的，对 skip 项没必要）。
+
+2. packages/core/src/engine.mjs：
+`rrx()` 重建路径透传 skippedGeneric（probeHits 走 plain-object 重建会丢标记）；
+redact() 收集 skipped_generic 计数、剔除 skip 项不参与替换，返回值新增 skipped_generic。
+
+3. packages/cli/src/index.mjs：scan/readonly/redact 三分支聚合 skip 计数；汇总区输出 ℹ 有 N 个通用部门/职能词被识别但按设计未脱敏（共 M 处） 清单与原因说明。
+
+### 验证
+
+- 新增 `tests/node/generic-skip.mjs` 7 项全过（skip 词不替换且入清单、非通用词照常替换、空对象 API 稳定）。
+
+- golden 57/57 保持；`npm test` 全绿（27 个 mjs 脚本，退出码 0）。
+
+- CLI 端到端：scan / redact 均输出 skip 清单。
 
 ### 现象
 
@@ -269,8 +337,7 @@ const ORG_GENERIC_NAMES = new Set([
 ---
 
 ## 4. 往返还原不是字节级原样（XML 数字实体被解码）
-
-**状态：开放 · 严重度：低**
+**状态：已修复 · 严重度：低 · 修复日期：2026-12-03**
 
 ### 现象
 
@@ -307,6 +374,14 @@ node packages/cli/src/index.mjs restore "$T/payroll-01-redacted/payroll-01.xlsx"
 - 拿文件哈希做比对会判「文件被改」
 - 若下游有工具依赖原始 XML 形式（极少），可能受影响
 
+### 修复记录（2026-12-03）
+
+采纳条目倾向的第一种方案：
+
+1. 根 README.md 映射库段新增边界说明（还原保证内容等价非字节一致，OOXML 数字实体场景文件哈希会变）。
+2. packages/cli/src/index.mjs 的 `--report` JSON 新增 `notes` 字段（restore 命令时携带同款说明），机器可读。
+3. 实测：restore --report 输出 notes，还原产物生成正常（71 处还原）。
+
 ### 修法建议
 
 两条，都不影响正确性，按需选：
@@ -321,7 +396,25 @@ node packages/cli/src/index.mjs restore "$T/payroll-01-redacted/payroll-01.xlsx"
 
 ## 5. GUI 无 `scan` 入口、白名单写死为空、无打包配置
 
-**状态：开放 · 严重度：中**
+**状态：已修复（GUI 部分） · 严重度：中 · 修复日期：2026-12-02**
+
+### 修复记录（2026-12-02）
+
+- **scan 入口**：packages/gui/src/main/worker.cjs 新增 mode==='scan' 分支（与 readonly 同口径：只统计不落盘，附 skippedGeneric）；
+`packages/gui/src/renderer/index.html` 新增「检测」tab 与面板；
+`packages/gui/src/renderer/app.mjs` 新增 scan 状态/按钮/拖拽/汇总展示（检测到 N 处）。
+
+- **白名单 UI**：脱敏页与检测页各加白名单 textarea（每行一条，parseWhitelist() 解析，上限 500 条），startTask payload 按模式传入；worker 的 makeEngine() 原已支持 cfg.whitelist，主进程零改动。
+
+- style.css 补 .whitelist-box 样式。
+
+### 验证
+
+- `tests/gui/worker.mjs` 新增 [scan 模式 + 白名单] 段 4 项断言（不落盘、白名单命中跳过、skippedGeneric 上报、汇总计数），54/54 全过。
+
+- worker scan 端到端手测：张三 13800138000 采购部 + 白名单 张三 → hits=1、skippedGeneric={采购部:1}、原文件未改。
+
+- **仍未完成（原条目后半）**：GUI 打包配置（electron-builder 等）不在本次范围。
 
 ### 现象与证据
 
@@ -359,13 +452,12 @@ GUI 的定位是给不写命令行的用户用，恰恰是这批人最需要白�
 
 ### 验证方式
 
-`tests/gui/worker.mjs` 现有 50 项测试全绿；补完后应新增白名单与 scan 的用例。
+`tests/gui/worker.mjs` 现有 54 项测试全绿；补完后应新增白名单与 scan 的用例。
 
 ---
 
 ## 6. GUI README 记录的文件后缀与实际不符
-
-**状态：开放 · 严重度：低**
+**状态：已修复 · 严重度：低 · 修复日期：2026-12-03**
 
 ### 现象
 

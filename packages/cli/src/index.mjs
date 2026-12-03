@@ -154,11 +154,18 @@ async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords)
 
     if (mode === 'scan' || !writable) {
       // scan，或只读格式：只统计命中，不落盘
+      const genericSkipped = {};
       for (const u of units) {
         const rd = engine.redact(u.text, sid, file);
         res.replaced += rd.n_replaced;
         for (const [k, v] of Object.entries(rd.entity_counts)) res.entities[k] = (res.entities[k] || 0) + v;
+        for (const [k, v] of Object.entries(rd.skipped_generic || {})) {
+          genericSkipped[k] = (genericSkipped[k] || 0) + v;
+        }
       }
+      // ISSUES#3：因通用部门词黑名单被跳过的实体要可见——
+      // 「财务部脱了、采购部没脱」不是 bug，是设计取舍，但必须告知。
+      if (Object.keys(genericSkipped).length) res.skippedGeneric = genericSkipped;
       res.ok = true;
       return res;
     }
@@ -170,6 +177,7 @@ async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords)
     const mappingRows = [];
 
     if (mode === 'redact') {
+      const genericSkipped = {};
       for (const u of units) {
         const rd = engine.redact(u.text, sid, file, counters);
         if (rd.n_replaced) {
@@ -180,7 +188,12 @@ async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords)
             mappingRows.push({ placeholder: ph, original: orig });
           }
         }
+        for (const [k, v] of Object.entries(rd.skipped_generic || {})) {
+          genericSkipped[k] = (genericSkipped[k] || 0) + v;
+        }
       }
+      // ISSUES#3：通用部门词跳过清单（与 scan 同口径）
+      if (Object.keys(genericSkipped).length) res.skippedGeneric = genericSkipped;
     } else {
       // restore：映射来源支持"显式指定 / 产物旁 / 祖先目录映射库"三级回退。
       // 显式 --mapping 优先级最高——因为大模型处理后的文件路径往往与原产物无关。
@@ -379,6 +392,24 @@ async function main() {
     );
   }
 
+  // ISSUES#3：通用部门词跳过提示——同列内「有的脱有的不脱」必须给原因，
+  // 否则用户以为工具出了 bug。默认行为不改（黑名单是合理取舍），只做可观测。
+  const withGenericSkipped = results.filter((r) => r.skippedGeneric && Object.keys(r.skippedGeneric).length);
+  if (withGenericSkipped.length) {
+    const all = {};
+    for (const r of withGenericSkipped) {
+      for (const [k, v] of Object.entries(r.skippedGeneric)) all[k] = (all[k] || 0) + v;
+    }
+    const words = Object.keys(all).sort((a, b) => all[b] - all[a]);
+    process.stdout.write(
+      `\nℹ 有 ${words.length} 个通用部门/职能词被识别但按设计未脱敏（共 `
+      + Object.values(all).reduce((s, v) => s + v, 0) + ` 处）：\n`
+      + words.map((w) => `    ${w} ×${all[w]}`).join('\n')
+      + '\n  原因：通用职能词（部门名等）不是个人信息，脱掉反而降低可读性。\n'
+      + '  如需脱敏，请用自定义规则（--rules）或把它们加入正则规则文件。\n',
+    );
+  }
+
   const withConflicts = results.filter((r) => r.mappingConflicts);
   if (withConflicts.length) {
     const n = withConflicts.reduce((s, r) => s + r.mappingConflicts, 0);
@@ -425,6 +456,12 @@ async function main() {
       command: cmd, generatedAt: new Date().toISOString(),
       files: results.map((r) => ({ ...r, entities: r.entities })),
       summary: { total: results.length, failed: failed.length, replaced: totalReplaced, restored: totalRestored },
+      // ISSUES#4/#3：机器可读的边界说明。还原对 OOXML 只保证内容等价不保证
+      // 字节一致（原文件可能把中文存成 XML 数字实体，还原后写成直接字符）；
+      // skippedGeneric 汇总在 files[].skippedGeneric 里。
+      notes: cmd === 'restore'
+        ? ['restore 保证内容等价而非字节一致：OOXML 文本节点若原为 XML 数字实体，还原后写成直接字符，文件哈希会变。']
+        : [],
     }, null, 2));
     process.stdout.write(`报告已写入 ${opts.report}\n`);
   }

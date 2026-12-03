@@ -13,7 +13,7 @@ const { parentPort, workerData } = require('node:worker_threads');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { mode, files, outDir, whitelist, overwrite } = workerData;
+const { mode, files, outDir, whitelist, overwrite, mappingSource, rulesFile } = workerData;
 
 const SUPPORTED = new Set([
   '.txt', '.md', '.csv', '.json', '.xml', '.html', '.htm', '.eml', '.rtf',
@@ -75,6 +75,8 @@ let CORE = null;
 function makeEngine() {
   const cfg = { dbPath: ':memory:' };
   if (Array.isArray(whitelist) && whitelist.length) cfg.whitelist = whitelist;
+  // CLI --rules 对齐：JSON 正则规则文件（CustomRuleSet sources 支持 ; 分隔多路径）
+  if (typeof rulesFile === 'string' && rulesFile.trim()) cfg.customRules = rulesFile.trim();
   return new CORE.Engine(cfg);
 }
 
@@ -142,6 +144,30 @@ async function main() {
         continue;
       }
 
+      // ISSUES#5：scan 模式——与 readonly 同口径（只统计不落盘），但对可写
+      // 格式也生效。用户先看「会脱多少」再决定要不要真跑，避免覆盖原文件
+      // 之后才发现误伤。
+      if (mode === 'scan') {
+        let hits = 0;
+        const genericSkipped = {};
+        for (const u of units) {
+          const rd = engine.redact(u.text, sid, file);
+          hits += rd.n_replaced;
+          for (const [k, v] of Object.entries(rd.entity_counts)) summary.entities[k] = (summary.entities[k] || 0) + v;
+          for (const [k, v] of Object.entries(rd.skipped_generic || {})) {
+            genericSkipped[k] = (genericSkipped[k] || 0) + v;
+          }
+          for (const [ph, orig] of Object.entries(rd.restored || {})) {
+            const [, type] = /⟦PII:([A-Z_]+):/.exec(ph) || [null, 'UNKNOWN'];
+            if (summary.preview.length < 8) summary.preview.push({ type, masked: CORE.maskForPreview(orig, type) });
+          }
+        }
+        summary.replaced += hits;
+        summary.ok++;
+        parentPort.postMessage({ kind: 'file', ...base, status: 'scanned', hits, skippedGeneric: genericSkipped });
+        continue;
+      }
+
       const unitMap = new Map();
       if (mode === 'redact') {
         const counters = {};
@@ -180,9 +206,9 @@ async function main() {
         parentPort.postMessage({ kind: 'file', ...base, status: 'redacted', replaced: rows.length, output: outPath });
       } else {
         // restore：映射来源由 core 统一解析（显式 / 产物旁 / 祖先 .pii-mappings）。
-        // 用 resolveMapping 而不是 findMappingFor——后者只返回单个 CSV，
-        // 多个批次时就只读到第一份，其余占位符静默留着不还原。
-        const found = CORE.resolveMapping(file);
+        // GUI 的「映射来源」选择框对齐 CLI --mapping：大模型改了文件名/目录后，
+        // 用户在这里手动指向映射文件或批次库目录。
+        const found = CORE.resolveMapping(file, mappingSource || null);
         const map = found.map;
         // 逐文件计数：summary.restored 是累计值，直接用它下发会把
         // 前几个文件的还原数累加到当前文件上，UI 显示的数字是错的。

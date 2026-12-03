@@ -51,9 +51,73 @@ const DOCX_TEXT_PARTS = [
   /^word\/comments\.xml$/,
 ];
 
+// ── docProps：文档属性（作者/公司等，人眼看不到但随文件外发）──────────────
+// 这是 ISSUES#2 的泄漏面：正文脱干净了，右键属性里还写着真名。
+// 只处理文本型元数据字段；时间戳/统计字段（dcterms:created、cp:revision、
+// Pages/Words 等）动不得——它们不是 PII，改了破坏文档元数据语义。
+const DOCPROP_TEXT_FIELDS = [
+  'dc:creator', 'cp:lastModifiedBy', 'dc:title', 'dc:subject', 'dc:description',
+  'cp:keywords', 'Company', 'Manager', 'HyperlinkBase',
+];
+const DOCPROP_PARTS = [/^docProps\/core\.xml$/, /^docProps\/app\.xml$/, /^docProps\/custom\.xml$/];
+const RE_DOCPROP_FIELD = new RegExp(
+  `<(${DOCPROP_TEXT_FIELDS.join('|')})\\b[^>]*>([\\s\\S]*?)</\\1>`, 'g');
+
 /** 判断某 zip 条目是否为需要处理的 docx 文本部件 */
 function isDocxTextPart(name) {
   return DOCX_TEXT_PARTS.some((re) => re.test(name));
+}
+
+/**
+ * 拆 docProps 的文本字段为单元。
+ * 键：`docprops:core.xml:dc:creator`（部件名 + 标签名，同一部件内标签唯一，
+ * OOXML 规范如此；custom.xml 的自定义属性是 <vt:lpwstr>，不在白名单内不动）。
+ */
+function collectDocProps(xml, partName) {
+  const units = [];
+  const spans = [];
+  RE_DOCPROP_FIELD.lastIndex = 0;
+  let m;
+  while ((m = RE_DOCPROP_FIELD.exec(xml)) !== null) {
+    const text = unescapeXml(m[2]);
+    if (!text.trim()) continue;
+    units.push({ key: `docprops:${partName}:${m[1]}`, text });
+    spans.push({ tag: m[1], start: m.index, len: m[0].length, full: m[0] });
+  }
+  const apply = (map) => {
+    let out = xml;
+    for (let i = spans.length - 1; i >= 0; i--) {
+      const sp = spans[i];
+      const repl = map.get(`docprops:${partName}:${sp.tag}`);
+      if (repl === undefined) continue;
+      out = out.slice(0, sp.start) + `<${sp.tag}>${escapeXml(repl)}</${sp.tag}>` + out.slice(sp.start + sp.len);
+    }
+    return out;
+  };
+  return { units, apply };
+}
+
+function extractDocProps(filePath) {
+  const entries = readZip(filePath);
+  const units = [];
+  const appliers = [];
+  for (const name of Object.keys(entries)) {
+    if (!DOCPROP_PARTS.some((re) => re.test(name))) continue;
+    const xml = DECODER.decode(entries[name]);
+    const { units: u, apply } = collectDocProps(xml, name.replace(/^docProps\//, '').replace(/\.xml$/, ''));
+    units.push(...u);
+    appliers.push({ name, apply });
+  }
+  return { units, entries, appliers };
+}
+
+/** 回写 docProps（供 writeDocx/writeXlsx/writePptx 共用；无属性部件时为空操作）。 */
+function applyDocProps(srcPath, entries, unitMap) {
+  const { appliers } = extractDocProps(srcPath);
+  for (const { name, apply } of appliers) {
+    const xml = DECODER.decode(entries[name]);
+    setEntryText(entries, name, apply(unitMap));
+  }
 }
 
 // 段落：<w:p ...>...</w:p>（非贪婪，允许嵌套不了的情况——段落不嵌套）
@@ -158,17 +222,10 @@ function collectDocxParagraphs(xml, partPrefix) {
 }
 
 function extractDocx(filePath) {
-  const entries = readZip(filePath);
-  const units = [];
-  const appliers = [];
-  for (const name of Object.keys(entries)) {
-    if (!isDocxTextPart(name)) continue;
-    const xml = DECODER.decode(entries[name]);
-    const prefix = name === 'word/document.xml' ? 'doc' : name.replace(/^word\//, '').replace(/\.xml$/, '');
-    const { units: u, apply } = collectDocxParagraphs(xml, prefix);
-    units.push(...u);
-    appliers.push({ name, apply });
-  }
+  const { units, entries, appliers: bodyAppliers } = extractDocxBody(filePath);
+  const props = extractDocProps(filePath);
+  units.push(...props.units);
+  const appliers = [...bodyAppliers, ...props.appliers];
   return { units, entries, appliers };
 }
 
@@ -182,6 +239,21 @@ function writeDocx(srcPath, outPath, unitMap) {
     }
   }
   writeZip(entries, outPath);
+}
+
+function extractDocxBody(filePath) {
+  const entries = readZip(filePath);
+  const units = [];
+  const appliers = [];
+  for (const name of Object.keys(entries)) {
+    if (!isDocxTextPart(name)) continue;
+    const xml = DECODER.decode(entries[name]);
+    const prefix = name === 'word/document.xml' ? 'doc' : name.replace(/^word\//, '').replace(/\.xml$/, '');
+    const { units: u, apply } = collectDocxParagraphs(xml, prefix);
+    units.push(...u);
+    appliers.push({ name, apply });
+  }
+  return { units, entries, appliers };
 }
 
 // ── xlsx / pptx ─────────────────────────────────────────────────────────────
@@ -213,15 +285,25 @@ const XLSX_T = /<t\b[^>]*>([\s\S]*?)<\/t>/;
 function extractXlsx(filePath) {
   const entries = readZip(filePath);
   const units = [];
+  const props = extractDocProps(filePath);
+  units.push(...props.units);
 
   // 1. 共享字符串表
+  // 富文本单元格（<si><r><t>A</t></r><r><t>B</t></r>）会把一段文字拆进多个 <t>，
+  // 只取第一个 <t> 会漏掉其余 run 里的 PII（实测：姓名在第一个 run、手机号在
+  // 第二个 run 时，手机号原样留在产物里）。与 docx 跨 run 同策略：拼接全部
+  // <t> 作为单元文本，回写时首个 <t> 承载全部新文本、其余 <t> 清空。
   const shared = readEntryText(entries, 'xl/sharedStrings.xml');
   if (shared) {
     const re = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+    const SI_T = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
     let m; let i = 0;
     while ((m = re.exec(shared)) !== null) {
-      const t = m[1].match(XLSX_T);
-      const text = t ? unescapeXml(t[1]) : '';
+      SI_T.lastIndex = 0;
+      const parts = [];
+      let tm;
+      while ((tm = SI_T.exec(m[1])) !== null) parts.push(unescapeXml(tm[1]));
+      const text = parts.join('');
       if (text.trim()) units.push({ key: `xlsx:shared:${i}`, text });
       i++;
     }
@@ -243,8 +325,15 @@ function extractXlsx(filePath) {
       const addr = (attrs.match(/r\s*=\s*"([A-Z]+\d+)"/) || [])[1];
       if (!addr) continue;
       const isBlock = inner.match(XLSX_IS_T);
-      const t = (isBlock ? isBlock[1] : inner).match(XLSX_T);
-      const text = t ? unescapeXml(t[1]) : '';
+      // 富文本 inlineStr（<is><r><t>A</t></r><r><t>B</t></r>）同样拼接全部 <t>，
+      // 与 sharedStrings 同策略，避免只取第一个 <t> 漏掉其余 run 的 PII。
+      const scope = isBlock ? isBlock[1] : inner;
+      const T_ALL = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+      T_ALL.lastIndex = 0;
+      const parts = [];
+      let tm;
+      while ((tm = T_ALL.exec(scope)) !== null) parts.push(unescapeXml(tm[1]));
+      const text = parts.join('');
       if (text.trim()) units.push({ key: `xlsx:inline:${sheetNo}:${addr}`, text });
     }
   }
@@ -265,6 +354,8 @@ function writeXlsx(srcPath, outPath, unitMap) {
   const entries = readZip(srcPath);
 
   // 1. 共享字符串
+  // 富文本回写：首个 <t> 承载全部新文本（带其原属性），其余 <t> 清空但保留
+  // 各 run 自己的属性——与 docx 跨 run 回填同策略，保证还原后语义完整。
   const shared = readEntryText(entries, 'xl/sharedStrings.xml');
   if (shared && unitMap.size) {
     let i = 0;
@@ -272,7 +363,12 @@ function writeXlsx(srcPath, outPath, unitMap) {
       const repl = unitMap.get(`xlsx:shared:${i}`);
       i++;
       if (repl === undefined) return whole;
-      return whole.replace(/<t\b([^>]*)>([\s\S]*?)<\/t>/, (_w, attrs) => `<t${attrs}>${escapeXml(repl)}</t>`);
+      let runIdx = 0;
+      return whole.replace(/<t\b([^>]*)>([\s\S]*?)<\/t>/g, (_w, attrs) => {
+        const content = runIdx === 0 ? escapeXml(repl) : '';
+        runIdx++;
+        return `<t${attrs}>${content}</t>`;
+      });
     });
     setEntryText(entries, 'xl/sharedStrings.xml', next);
   }
@@ -288,12 +384,20 @@ function writeXlsx(srcPath, outPath, unitMap) {
       const repl = unitMap.get(key);
       if (repl === undefined) return whole;
       changed = true;
-      // 只替换 <is> 里第一个 <t> 的文本，保留单元格属性与格式
-      const newInner = inner.replace(/(<is\b[^>]*>[\s\S]*?)<t\b([^>]*)>([\s\S]*?)<\/t>/, (_w, pre, tAttrs) => `${pre}<t${tAttrs}>${escapeXml(repl)}</t>`);
+      // 首个 <t> 承载全部新文本，<is> 内其余 <t> 清空（保留属性与格式）
+      let runIdx = 0;
+      const newInner = inner.replace(/<t\b([^>]*)>([\s\S]*?)<\/t>/g, (wholeT, tAttrs) => {
+        const content = runIdx === 0 ? escapeXml(repl) : '';
+        runIdx++;
+        return `<t${tAttrs}>${content}</t>`;
+      });
       return `<c${attrs}>${newInner}</c>`;
     });
     if (changed) setEntryText(entries, name, next);
   }
+
+  // 3. 文档属性（作者/公司等元数据，ISSUES#2）
+  applyDocProps(srcPath, entries, unitMap);
 
   writeZip(entries, outPath);
 }
@@ -302,6 +406,8 @@ function writeXlsx(srcPath, outPath, unitMap) {
 function extractPptx(filePath) {
   const entries = readZip(filePath);
   const units = [];
+  const props = extractDocProps(filePath);
+  units.push(...props.units);
   for (const name of Object.keys(entries)) {
     if (!/^ppt\/slides\/slide\d+\.xml$/.test(name)) continue;
     const xml = DECODER.decode(entries[name]);
@@ -333,6 +439,8 @@ function writePptx(srcPath, outPath, unitMap) {
     });
     setEntryText(entries, name, next);
   }
+  // 文档属性（作者/公司等元数据，ISSUES#2）
+  applyDocProps(srcPath, entries, unitMap);
   writeZip(entries, outPath);
 }
 
