@@ -197,17 +197,19 @@ Electron 桌面工具，给不写命令行的用户：拖入文件 → 点一下
 npx electron packages/gui
 ```
 
-> ⚠️ **窗口已验证，打包未做**：Electron 22 主进程在本机能启动（需指定可写的
-> `--user-data-dir`，见 [`packages/gui/LAUNCH-NOTES.md`](packages/gui/LAUNCH-NOTES.md)）。
-> 业务逻辑（`packages/gui/src/main/worker.cjs`）已隔离并通过 54 项测试；
-> electron-builder 打包**尚未执行**，因此还不能算可交付产品。
+> ⚠️ **打包已就位，尚未在干净机器验收**：业务逻辑（`packages/gui/src/main/worker.cjs`）
+> 已隔离并通过 67 项测试；`npm --workspace @dsh-pii/gui run dist` 能产出 NSIS
+> 安装包，并自动解 asar 核对内容、用产物里的引擎跑一次脱敏与 xlsx 解析。
+> **但窗口交互仍未在干净 Windows 上验过**（本机无交互式桌面，见
+> [`packages/gui/LAUNCH-NOTES.md`](packages/gui/LAUNCH-NOTES.md)），
+> 验收清单见 [`docs/MANUAL-TEST-CHECKLIST.md`](docs/MANUAL-TEST-CHECKLIST.md) C 组。
 
 ## 快速开始
 
 在 DSH 会话中，PII 防护插件装好后无需任何命令——工具结果自动脱敏。回归测试：
 
 ```bash
-npm test    # 27 套：引擎等价 / 归一化 / 文档层 / CLI / GUI / 插件 / 副本一致性
+npm test    # 30 套：引擎等价 / 归一化 / 文档层 / CLI / GUI / 插件 / 副本一致性
 ```
 
 单跑某套：

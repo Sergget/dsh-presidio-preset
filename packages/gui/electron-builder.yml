@@ -19,10 +19,21 @@ directories:
 files:
   - src/**/*
   - package.json
+  # workspace 包必须显式列进来：electron-builder 会重解析依赖树，
+  # 只靠 node_modules 里的副本不可靠（实测曾被清空，asar 里只剩 assets）。
+  - node_modules/@dsh-pii/core/**
   - '!**/*.map'
   - '!**/.pii-mappings/**'
   - '!**/*.mapping.csv'
   - '!**/debug.log'
+
+# core 再在 asar 外放一份：与 asar 内的副本互为校验，
+# 出问题时可以直接打开 resources/core 看版本对不对。
+extraResources:
+  - from: vendor/core
+    to: core
+    filter:
+      - '**/*'
 
 # worker 与原生依赖必须解包（worker_threads 无法从 asar 内加载）
 asarUnpack:

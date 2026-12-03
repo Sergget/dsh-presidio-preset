@@ -65,7 +65,7 @@ jobs:
       - name: core 与插件副本一致性
         run: npm run check:sync
 
-  # 发布前的手工门禁无法在 CI 复现（GUI 窗口交互、真实 Word 文档、打包产物），
+  # 发布前的手工门禁无法在 CI 复现（GUI 窗口交互、真实 Word 文档），
   # 这里只做静态检查，提醒这些项仍待人工执行。
   docs-reminder:
     runs-on: windows-latest
@@ -90,3 +90,31 @@ jobs:
             exit 1
           }
           Write-Host '所有测试均已接入 npm test'
+
+  # 打包验证：目录级打一次包，再检查 asar 内容并用产物里的引擎真跑一遍。
+  # 窗口交互仍需人工（docs/MANUAL-TEST-CHECKLIST.md A 组），这里只保证
+  # 「包能打出来、core 与 worker 都在、引擎在产物里跑得起来」。
+  dist:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: 打包并验证
+        working-directory: packages/gui
+        run: |
+          npm run stage:runtime
+          node ../../node_modules/electron-builder/cli.js --win --dir
+          node ./scripts/verify-dist.mjs
+          node ./scripts/smoke-dist.mjs
+      - name: 留存打包日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-debug
+          path: packages/gui/dist/builder-debug.yml
+          if-no-files-found: ignore

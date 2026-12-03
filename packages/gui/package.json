@@ -8,9 +8,10 @@
     "start": "electron --no-sandbox --disable-gpu --user-data-dir=../../.pii_presidio_store/electron-gui .",
     "start:plain": "electron .",
     "stage:runtime": "node ./scripts/stage-runtime.mjs",
-    "dist": "npm run stage:runtime && electron-builder --win",
-    "dist:portable": "npm run stage:runtime && electron-builder --win portable",
-    "dist:dir": "npm run stage:runtime && electron-builder --win --dir",
+    "dist": "npm run stage:runtime && node ../../node_modules/electron-builder/cli.js --win nsis && node ./scripts/verify-dist.mjs && node ./scripts/smoke-dist.mjs",
+    "dist:portable": "npm run stage:runtime && node ../../node_modules/electron-builder/cli.js --win portable",
+    "dist:dir": "npm run stage:runtime && node ../../node_modules/electron-builder/cli.js --win --dir && node ./scripts/verify-dist.mjs && node ./scripts/smoke-dist.mjs",
+    "verify:dist": "node ./scripts/verify-dist.mjs && node ./scripts/smoke-dist.mjs",
     "pretest": "node ./scripts/stage-runtime.mjs"
   },
   "dependencies": {

@@ -57,7 +57,7 @@ npx electron packages/gui
 无法初始化——`ready` 事件不触发，进一步禁用软件光栅化直接段错误。
 
 **这不是代码缺陷**：业务逻辑全部隔离在 `worker.cjs`，不依赖 Electron，
-已由 `tests/gui/worker.mjs` 的 54 项测试独立跑通（脱敏、还原、映射、掩码预览、
+已由 `tests/gui/worker.mjs` 的 67 项测试独立跑通（脱敏、还原、映射、掩码预览、
 只读检测、scan 模式、白名单、批量错误隔离、不支持格式报错）。
 
 要在有桌面的 Windows 上完成验证，执行：
@@ -73,21 +73,35 @@ npx electron packages/gui
 ## 打包
 
 ```bash
-npm --workspace @dsh-pii/gui run dist          # NSIS 安装包 + 便携版
+npm --workspace @dsh-pii/gui run dist          # NSIS 安装包（含产物校验）
 npm --workspace @dsh-pii/gui run dist:portable # 只出便携版
 npm --workspace @dsh-pii/gui run dist:dir      # 只出绿色目录（最快，用于排查）
 ```
 
-配置在 `electron-builder.yml`。两个必须特别处理的点：
+配置在 `electron-builder.yml`。三个必须特别处理的点：
 
 1. **`worker.cjs` 要解包**（`asarUnpack`）——`worker_threads` 无法从 asar 归档内
    加载脚本。主进程已做路径回退：优先 `app.asar.unpacked/…`，开发模式回退原路径。
 2. **`@dsh-pii/core` 是 workspace 包**，electron-builder 不跟随 workspace 链接，
    直接打会漏掉 core。`scripts/stage-runtime.mjs` 在打包前把它复制到
    `node_modules/@dsh-pii/core` 与 `vendor/core/`，`pretest` 也会跑一次避免副本过期。
+3. **core 在 asar 外再放一份**（`extraResources` → `resources/core`）——实测
+   electron-builder 会重解析依赖树，只靠 node_modules 里的副本会被清空
+   （曾打出 core 只有 assets、没有 src 的包）。两份互为校验。
 
-> ⚠️ 打包配置与 `stage-runtime` 已就位，但**打包产物尚未在干净 Windows 上实测**。
+打包后自动跑两个检查（`scripts/`）：
+
+- `verify-dist.mjs`：解 asar 核对关键文件、worker 是否解包、是否夹带映射库
+- `smoke-dist.mjs`：**用产物里的引擎真跑一次脱敏与 xlsx 解析**——
+  文件在 ≠ 能加载，fflate 之类只有真解析时才炸
+
+> ⚠️ 本机已实测：`dist:dir` 与 NSIS 安装包都能产出，`verify + smoke` 全过
+> （产物 189 KB，PE + NSIS 标识有效）。**但窗口仍未在干净 Windows 上跑过**
+> （本机无交互式桌面，见上方 LAUNCH-NOTES）；portable 目标会自启动自校验，
+> 在这个环境下必然失败，不是配置问题。
 > 验收清单见 `docs/MANUAL-TEST-CHECKLIST.md` C 组。
+>
+> CI 里的 `dist` job 会在 windows-latest 上做同样的打包含验证。
 
 ## 依赖安装说明（给后续维护者）
 

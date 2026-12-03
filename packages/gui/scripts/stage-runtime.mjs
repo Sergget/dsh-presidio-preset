@@ -57,22 +57,32 @@ pkg.private = false;
 pkg.dependencies = {};
 fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
 
-// 让 `import('@dsh-pii/core')` 在打包产物里解析到这份拷贝。
-// 仓库内开发时 node_modules/@dsh-pii/core 是 workspace 链接，这里不覆盖它；
-// 只在打包机（CI/本地 dist）上执行，开发流程不受影响。
+// 布置 node_modules/@dsh-pii/core，供 electron-builder 收进 asar。
+//
+// 注意：electron-builder 打包前会重新解析依赖树，把 workspace 链接删掉重建。
+// 曾在实测中看到它把这里清空，导致 asar 里 core 只剩 assets 没有 src。
+// 因此 electron-builder.yml 里额外用 extraResources 把 vendor/core 再放一份，
+// 两条路都通：asar 内能 require 到，asar 外也有一份可查的副本。
 const nmDir = path.join(GUI, 'node_modules', '@dsh-pii');
 const nmCore = path.join(nmDir, 'core');
-const vendored = path.join(DEST);
 try {
   fs.mkdirSync(nmDir, { recursive: true });
   const st = fs.existsSync(nmCore) ? fs.lstatSync(nmCore) : null;
   if (st && st.isSymbolicLink()) fs.unlinkSync(nmCore);
   else if (st) fs.rmSync(nmCore, { recursive: true, force: true });
-  fs.cpSync(vendored, nmCore, { recursive: true });
+  fs.cpSync(DEST, nmCore, { recursive: true });
   console.log(`[stage-runtime] core 已复制到 ${path.relative(REPO, nmCore)}`);
 } catch (e) {
   // 复制失败不能静默——否则打包"成功"但产物起不来
   console.error(`[stage-runtime] 无法布置 node_modules 下的 core: ${e.message}`);
+  process.exit(1);
+}
+
+// 自检：核心源码必须在，否则打出来的包会在第一次脱敏时崩掉
+const must = ['src/index.mjs', 'src/engine.mjs', 'src/recognizers.mjs', 'src/documents/ooxml.mjs'];
+const missing = must.filter((f) => !fs.existsSync(path.join(nmCore, f)));
+if (missing.length) {
+  console.error(`[stage-runtime] 复制后缺少关键文件：${missing.join(', ')}`);
   process.exit(1);
 }
 
