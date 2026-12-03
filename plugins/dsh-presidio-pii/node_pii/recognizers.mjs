@@ -470,7 +470,15 @@ function makePersonRecognizer() {
           // 但独立出现仍要求右侧边界安全——右侧贴 CJK（「张三负责」）时
           // 要么是谓语一部分（golden #18），要么是机构名中段，一律拒绝；
           // 右侧是标点/空格/行尾才视为姓名。
-          if ([...probe].slice(1).some((c) => NON_NAME_CHARS.has(c) && !NUMBER_CHARS.has(c) && c !== "一")) continue;
+          //
+          // ISSUES#10：非名字符闸只看**第一、二**字，第三字不参与。
+          // 该集合是长期为压误报累加出来的，混进了大量真实人名末字
+          // （修/相/之…），一律拦会把「欧阳修」切成「欧阳」+ 残留「修」、
+          // 「王羲之」残留「之」——那是静默泄漏。3 字候选本身已受
+          // 「右侧必须非 CJK」约束，放宽末字风险可控（golden 57 组已复核）。
+          const secondChar = [...probe][1];
+          if (secondChar !== undefined
+            && NON_NAME_CHARS.has(secondChar) && !NUMBER_CHARS.has(secondChar) && secondChar !== "一") continue;
           if (PERSON_STOPWORDS.has(probe)) continue;
           if (length === 3 && probe.length === 3 && PERSON_STOPWORDS.has(probe.slice(0, 2))) continue;
           const endEarly = i + name.length;

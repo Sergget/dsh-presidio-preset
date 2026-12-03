@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "test:engine": "node tests/node/engine-equivalence.mjs && node tests/node/extended-fields.mjs && node tests/node/protocol-smoke.mjs && node tests/node/guard-fs-tools.mjs && node tests/node/preset-runtime-types.mjs && node tests/node/generic-skip.mjs && node tests/node/org-first-char.mjs",
+    "test:engine": "node tests/node/engine-equivalence.mjs && node tests/node/extended-fields.mjs && node tests/node/protocol-smoke.mjs && node tests/node/guard-fs-tools.mjs && node tests/node/preset-runtime-types.mjs && node tests/node/generic-skip.mjs && node tests/node/org-first-char.mjs && node tests/node/person-last-char.mjs",
     "test:normalize": "node tests/normalize-sep.mjs",
     "test:doc": "node tests/doc/roundtrip.mjs && node tests/doc/ooxml.mjs && node tests/doc/xls.mjs && node tests/doc/fidelity.mjs && node tests/doc/readonly.mjs && node tests/doc/paths.mjs && node tests/doc/real-corpus.mjs && node tests/doc/docprops.mjs && node tests/doc/rich-si.mjs",
     "test:plugin": "node tests/js/plugin_terms.mjs plugins/dsh-presidio-pii/lib/terms.js && node tests/js/plugin_unified.mjs && node tests/js/plugin_display.mjs plugins/dsh-presidio-pii/lib/guard.js && node tests/js/plugin_jobs.mjs plugins/dsh-presidio-pii/lib/guard.js",
