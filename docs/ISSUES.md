@@ -6,7 +6,7 @@
 > 每条必定包含：现象、复现命令、根因（代码位置）、影响面、修法建议、验证方式。
 > 状态取值：`开放` / `修复中` / `已修复` / `不修（附理由）`。
 >
-> 最近更新：2026-12-03（#1–#8 全部处理；#5 剩打包配置）· 复核环境：`refactor/node-pii-engine`，Node v26.13.1
+> 最近更新：2026-12-03（#1–#9 全部处理）· 复核环境：`refactor/node-pii-engine`，Node v26.13.1
 
 ## 索引
 
@@ -16,10 +16,11 @@
 | 2 | docx/xlsx 的文档属性（作者、公司）完全不脱敏 | **高** | 已修复（docProps 标签白名单处理器，时间戳等不动） |
 | 3 | 通用部门名被黑名单排除，同列内脱敏不一致且不提示 | 中 | 已修复（skip 可观测 + ORG_SUFFIX 补 室/处，默认行为不变） |
 | 4 | 往返还原不是字节级原样（XML 数字实体被解码） | 低 | 已修复（按条目倾向方案：README 边界说明 + --report notes 字段，不做字节级回写） |
-| 5 | GUI 无 scan 入口、白名单写死为空、无打包配置 | 中 | 修复中（scan + 白名单 + 口令已完成；打包配置进行中） |
-| 6 | GUI README 记录的文件后缀与实际不符（`.mjs` vs `.cjs`） | 低 | 已修复（README 三处改正 + CJS 原因说明，测试数同步 54） |
+| 5 | GUI 无 scan 入口、白名单写死为空、无打包配置 | 中 | 已修复（scan + 白名单 + 口令 + electron-builder 打包与产物校验） |
+| 6 | GUI README 记录的文件后缀与实际不符（`.mjs` vs `.cjs`） | 低 | 已修复（README 三处改正 + CJS 原因说明，测试数同步） |
 | 7 | 映射库明文落盘，等同还原钥匙，误发即前功尽弃 | **高** | 已修复（`--encrypt` + scrypt/AES-256-GCM，CSV 与索引一并加密） |
 | 8 | 模型改坏占位符后还原「静默无效」，用户不知为何 | 中 | 已修复（`findNearPlaceholders` 报候选，绝不自动替换） |
+| 9 | 机构名首字被当虚词剥掉，脱敏后残留一个字 | **高** | 已修复（首字例外集 + 叠词判据，golden 57/57 与召回保持） |
 
 ---
 
@@ -578,6 +579,69 @@ PII_MAPPING_PASSPHRASE='wrong' node packages/cli/src/index.mjs restore "$T/t-red
 
 `tests/gui/worker.mjs` 预检段 5 项：合规的照常还原、改坏的被上报、
 产物里**保留**改坏的占位符（证明没有自动替换）。
+
+---
+
+## 9. 机构名首字被当虚词剥掉，脱敏后残留一个字
+
+**状态：已修复 · 严重度：高 · 修复日期：2026-12-03**
+
+### 现象
+
+没有地名前缀的机构名，脱敏后**留下第一个字**：
+
+```
+上海某某科技有限公司 → 上⟦PII:ORGANIZATION:0001⟧    ← 残留「上」
+太阳花科技有限公司   → 太⟦PII:ORGANIZATION:0001⟧    ← 残留「太」
+某某科技有限公司     → 某⟦PII:ORGANIZATION:0001⟧    ← 残留「某」
+广州某某贸易有限公司 → ⟦PII:ORGANIZATION:0001⟧      ✅（带地名前缀时正常）
+```
+
+### 复现
+
+```bash
+node -e "
+const {Engine}=await import('./packages/core/src/index.mjs');
+const e=new Engine({dbPath:':memory:'});
+for(const s of ['上海某某科技有限公司','太阳花科技有限公司','某某科技有限公司']){
+  const r=e.redact(s,e.registry.createSession(),'t');
+  console.log(s,'->',r.text);
+}" --input-type=module
+```
+
+### 根因（两处独立）
+
+1. **`FUNCTION_CHARS` 混进了机构名首字**：`stripLeading(bodyRaw, FUNCTION_CHARS)`
+   把开头的「上」「太」当虚词剥掉，而实体起点按剥掉的字数前移
+   （`start = m.index + (bodyRaw.length - body0.length)`），于是首字留在外面。
+
+2. **`trimOrgStart` 的代词分支把「某某」当代词**：`ORG_LEADING_PRONOUNS` 含 `某`，
+   `body.indexOf('某') === 0` 成立就剥掉一个字。
+
+### 影响面
+
+- 这是**静默泄漏**：结果看起来是脱敏成功的，但原文首字还在文件里
+- 「某某」在 HR/政务场景常是用户**刻意用来匿名**的写法，
+  留一半等于把「这里有个人/单位被我隐去了」这个意图也暴露出来
+- 地名表能命中「上海」时不会触发，所以「上海XX公司」看起来正常，
+  「上海某某科技…」这类不带地名的才是踩雷区
+
+### 修复
+
+1. 新增 `ORG_FIRST_CHAR_KEEP = new Set('上太某')`：这几个字虽是虚词，
+   但同时是机构名高频首字，判定与起点计算都不得剥。
+   `stripLeading(chars, charSet, keep)` 增加可选的例外集参数。
+2. `trimOrgStart` 的代词分支加**叠词判据**：代词后面紧跟同一个字时
+   （「某某」）视为叠词，不剥；单个代词（「他公司」）行为不变。
+
+### 验证
+
+- `tests/node/org-first-char.mjs` 16 项：三类残留全清零，
+  且「他是公司」「我公司」「该公司」「贵公司」仍保持原样（F-06 原意不回退）
+- golden 57/57 保持；召回 98.7% / hardRecall 95.2% 未回退；质量护栏 12 项全过
+
+> 注：`FUNCTION_CHARS` 里仍保留「全」（「全公司」是真实高频虚词搭配），
+> 若将来发现「全X公司」也被误剥，按同样方式加进例外集即可。
 
 ---
 

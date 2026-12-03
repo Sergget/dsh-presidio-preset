@@ -322,6 +322,7 @@ for (const mode of ['redact', 'restore']) {
     const whitelist = mode === 'restore' ? [] : parseWhitelist(`whitelist-${mode}`);
     // 映射库口令：只随本次任务传给 worker，不写 localStorage、不落日志。
     // 留空即不加密（保持旧行为），还原页留空则由 worker 报「需要口令」。
+    // scan 页没有口令输入框（它不写映射，也只需要读），取到 undefined → null。
     const passphrase = ($(`passphrase-${mode}`)?.value ?? '').trim() || null;
     await window.api.startTask(mode, {
       files: state.files[mode],

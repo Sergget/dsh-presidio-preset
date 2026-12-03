@@ -285,15 +285,33 @@ function strongContext(text, start, end) {
   const rightOk = end >= text.length || !isCjk(text[end]);
   return leftOk && rightOk;
 }
-function stripLeading(chars, charSet) {
+/**
+ * 剥掉开头的虚词。
+ *
+ * @param {string} chars 待处理文本
+ * @param {Set<string>} charSet 视为虚词的字符集
+ * @param {Set<string>} [keep] 即使命中 charSet 也不剥的字符（机构名首字例外集）
+ * @returns {string} 剥掉前缀后的剩余部分
+ */
+function stripLeading(chars, charSet, keep = null) {
   let i = 0;
-  while (i < chars.length - 1 && charSet.has(chars[i])) i++;
+  while (i < chars.length - 1 && charSet.has(chars[i])
+    && !(keep && keep.has(chars[i]))) i++;
   return chars.slice(i);
 }
 const FUNCTION_CHARS = new Set(
   "的了是在和与及或等对向从由把被将给让使按依据于以经着地得各每该本此其这那哪些" +
-  "上下内外中前后可不会能要也还就都只更最很太较比如若则因故但而且并既虽然全"
+  "下内外中前后可不会能要也还就都只更最很较比如若则因故但而且并既虽然全"
 );
+
+// 这些字虽然是虚词，但**同时是机构名的高频首字**，不能当引导词剥掉：
+//   上 → 上海某某科技有限公司      剥掉后残留「上」
+//   太 → 太阳花科技有限公司        剥掉后残留「太」
+//   某 → 某某科技有限公司          剥掉后残留「某」（「某某」在 HR 场景常是匿名真名的占位）
+// 剥掉的后果是脱敏后仍留一个字，属于静默泄漏。为此单独的排除集，
+// 在主体判定与起点计算两处都要跳过它们。
+// （「全」保留在 FUNCTION_CHARS 里：「全公司」是真实高频虚词搭配）
+const ORG_FIRST_CHAR_KEEP = new Set("上太某");
 
 // 固定无 jieba：boundaries()/pos_tokens() 恒 null，is_common_word() 恒 false
 const boundaries = () => null;
@@ -723,9 +741,15 @@ function trimOrgStart(body, start, end, tokens) {
     if (idx > 0 && body.length - idx >= 4) return start + idx;
   }
   // F-06: "他是公司" 这类代词+名词不属于机构主体；仅保留至少2字主体。
+  //
+  // 但代词必须是**独立使用**的：body 以「某某」开头时（某某科技有限公司，
+  // 其中「某某」是常见匿名占位），不能把第一个「某」当代词剥掉——
+  // 那样脱敏后会残留一个「某」，等于把用户刻意匿名的痕迹又露出来一半。
+  // 判据：代词后面紧跟同一个字，视为叠词而非代词。
   for (const word of ORG_LEADING_PRONOUNS) {
-    const idx = body.indexOf(word);
-    if (idx === 0 && body.length - idx >= 2) return start + idx + word.length;
+    if (!body.startsWith(word)) continue;
+    if (body.length > word.length && body[word.length] === word) continue;  // 叠词，不剥
+    if (body.length - word.length >= 2) return start + word.length;
   }
   return start;
 }
@@ -751,15 +775,15 @@ function makeOrganizationRecognizer() {
           // 2026-11-27 放宽：行政区划前缀的职能部门（市民政局/县公安局/区委组织部
           // 等，body 含 2-3 字且首字为行政层级字）后接动词谓语是公文高频句式
           // （"市民政局牵头落实"）——此类强模式无视右边界 CJK，直接采纳。
-          const strongMunicipal = /^[县市省区乡镇][一-龥]{1,3}$/.test(stripLeading(bodyRaw, FUNCTION_CHARS));
+          const strongMunicipal = /^[县市省区乡镇][一-龥]{1,3}$/.test(stripLeading(bodyRaw, FUNCTION_CHARS, ORG_FIRST_CHAR_KEEP));
           // ISSUES#3：通用部门名（监察室/采购部等）命中 GENERIC 集合时不受右边界
           // 拒绝——它们会被 skip 标记、不参与替换，只用于可观测报告；right-CJK
           // 闸本来就是为"误把正文当机构"设的，对零风险的 skip 项没有必要。
           const isGenericName = ORG_GENERIC_NAMES.has(text.slice(m.index, end)) ||
-            ORG_GENERIC_NAMES.has(stripLeading(bodyRaw, FUNCTION_CHARS) + suffix);
+            ORG_GENERIC_NAMES.has(stripLeading(bodyRaw, FUNCTION_CHARS, ORG_FIRST_CHAR_KEEP) + suffix);
           if (!strongMunicipal && !isGenericName) continue;
         }
-        const body0 = stripLeading(bodyRaw, FUNCTION_CHARS);
+        const body0 = stripLeading(bodyRaw, FUNCTION_CHARS, ORG_FIRST_CHAR_KEEP);
         if (body0.length < 2 || ORG_BODY_BLACKLIST.has(body0)) continue;
         if (body0[0] === "第" && NUMERALS.has(body0[1])) continue;
         if (body0[body0.length - 1] === "第" ||
