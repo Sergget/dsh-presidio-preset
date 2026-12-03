@@ -221,7 +221,7 @@ function showSummary(sum) {
     const outs = collected.filter((f) => f.output).map((f) => f.output);
     if (outs.length) {
       html += `<div class="hint">还原产物已写入新文件，原文件保持不变：<br>${
-        outs.map((o) => `<code>${o}</code>`).join('<br>')}</div>`;
+        outs.map((o) => `<code>${escapeHtml(o)}</code>`).join('<br>')}</div>`;
     }
   }
 
@@ -234,7 +234,7 @@ function showSummary(sum) {
       const sample = missed.flatMap((f) => f.unresolved).slice(0, 5).join(' ');
       html += `<div class="hint warn">`
         + `<strong>有 ${total} 种占位符没找到对应原文，已原样保留：</strong><br>`
-        + `<code>${sample}</code>${total > 5 ? ' …' : ''}<br>`
+        + `<code>${escapeHtml(sample)}</code>${total > 5 ? ' …' : ''}<br>`
         + `常见原因：这份文件用的是别的批次的映射，或大模型改坏了占位符格式。`
         + `可把文件放回脱敏输出目录再试（会自动按祖先目录找映射）。`
         + `</div>`;
@@ -259,18 +259,23 @@ function showSummary(sum) {
   // 脱敏产出的批次映射库：告诉用户它在哪、以及它能干什么用。
   // 这是「脱敏 → 大模型处理 → 还原」在 GUI 侧能跑通的关键。
   if (sum.mappingSet) {
-    html += `<div class="hint">批次映射库已生成（<strong>含明文原文</strong>，勿外发）：<br>`
-      + `<code>${sum.mappingSet.dir}</code><br>`
-      + `把脱敏文件交给大模型处理后，即使改名换目录，放回该目录下即可还原。</div>`;
+    // 加密状态直接影响用户下一步（要不要记住口令），必须在界面上说清楚
+    const enc = sum.mappingSet.encrypted;
+    html += `<div class="hint">批次映射库已生成（${enc ? '<strong>已加密</strong>，还原时需同一口令' : '<strong>含明文原文</strong>，勿外发'}）：<br>`
+      + `<code>${escapeHtml(sum.mappingSet.dir)}</code><br>`
+      + `把脱敏文件交给大模型处理后，即使改名换目录，放回该目录下即可还原。`
+      + (enc ? '<br><strong>口令遗失将无法还原，请单独保管。</strong>' : '')
+      + `</div>`;
   }
 
   // 预览只展示掩码值，完整 PII 永不上屏
   if (sum.preview?.length) {
     html += `<div class="preview">识别预览（已掩码）：<br>${sum.preview
-      .map((p) => `${p.type}: ${p.masked}`).join('<br>')}</div>`;
+      .map((p) => `${escapeHtml(p.type)}: ${escapeHtml(p.masked)}`).join('<br>')}</div>`;
   }
   if (sum.errors?.length) {
-    html += `<br><span style="color:#b91c1c">${sum.errors.map((e) => `${e.file}: ${e.message}`).join('<br>')}</span>`;
+    html += `<br><span style="color:#b91c1c">${sum.errors
+      .map((e) => `${escapeHtml(e.file)}: ${escapeHtml(e.message)}`).join('<br>')}</span>`;
   }
   $('summary').innerHTML = html;
   $('bar-fill').style.width = '100%';
