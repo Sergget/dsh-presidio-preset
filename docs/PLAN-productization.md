@@ -446,13 +446,13 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 |---|---|---|---|
 | C1 | 真 NER 模型 | 现成 98MB 模型在公文上几乎全废（contract 类输出 0），已排除分词因素 | 若要做，需用 CLUENER2020 微调模型（需 Python 转换 ONNX），且先建人工真值集验证收益 |
 | C2 | 机构名漏报 | 召回 90.2%，主要漏「XX市信息中心编制单位：」这类紧跟下个标签的 | 可考虑放宽右边界但要平衡误报，需真值集验证 |
-| C3 | 5MB+ 超大文件 | 1MB 约 9s，瓶颈在 analyze（15 个识别器各自全扫） | 拆分识别器为按需加载，或引入分段并发 |
+| C3 | 5MB+ 超大文件 | **已定位到具体根因（2026-12-03 实测）**：不只是「识别器各自全扫」，`_resolveOverlaps` 里 `merged.splice(at, 0, r)` 每插入一次搬移整个数组，整体 O(n²)。增长比 64→128→256→512→1024KB 为 1.91/2.76/2.41/3.18×，单行 1MB→2MB 达 4.21×（线性应 2×）；1MB≈8s，2MB≈30s，10MB 外推超 20 分钟 | 把 merged 换成「按 start 有序 + 二分插入的跳表/树」或接受后统一排序（O(n log n)）。`tests/perf.mjs` 已把 2MB 边界写成断言，10MB 走 `PII_PERF_HUGE=1` 手动档 |
 
 ### D. 工程化
 
 | # | 事项 | 说明 |
 |---|---|---|
-| D1 ★ | CI 流水线 | 目前全靠本地 `npm test`。建议加 GitHub Actions：Windows runner 跑全量 + 测试报告 |
+| D1 ★ | CI 流水线 | ✅ **已完成**：`.github/workflows/test.yml` 在 windows-latest 跑全量 30 套 + 打包验证 job + 「新增测试必须接入 npm test」检查 |
 | D2 | 仓库改名 | 名字 `dsh-presidio-preset` 已不能涵盖三端（CLI/GUI/插件）。**已决定暂不改**，待功能稳定后再评估 |
 | D3 | 拆包发布 | `packages/*` 结构已就绪，但 core 仍在快速演进，拆开会让版本同步成本剧增。**暂不拆** |
 
@@ -486,18 +486,27 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 | 路径鲁棒性 | 中文/空格/深层/特殊字符/长文件名 | `tests/doc/paths.mjs` | ✅ 45 项 |
 | 真实语料 | testdata_v2 的 42 份真实 Office 文档 | `tests/doc/real-corpus.mjs` | ✅（缺素材时 SKIP 并说明） |
 | CLI 集成 | 往返、批量、退出码、缺映射 | `tests/cli/integration.mjs` | ✅ 56 项 |
-| GUI worker | 脱敏/还原/掩码预览/只读/三种输出模式/目录输入/逐文件计数 | `tests/gui/worker.mjs` | ✅ 54 项 |
+| 映射加密 | 盘上无原文、口令错/缺口令、篡改检测、索引加密、定位不受影响 | `tests/cli/mapping-crypto.mjs` | ✅ 19 项 |
+| 占位符预检 | 改坏的占位符只报候选、合规零误报、不自动替换 | `tests/cli/placeholder-precheck.mjs` | ✅ 17 项 |
+| 批次管理 | list 列批次、prune 默认干跑、加密批次需口令、无索引退回 mtime | `tests/cli/mapping-batches.mjs` | ✅ 22 项 |
+| 文档属性 | docProps 脱敏 + 时间戳不被破坏 | `tests/doc/docprops.mjs` | ✅ 7 项 |
+| 富文本单元格 | xlsx 多 run 的 `<si>`/`<is>` 提取与回写 | `tests/doc/rich-si.mjs` | ✅ 6 项 |
+| 通用词跳过 | skip 可观测、非通用词照常替换 | `tests/node/generic-skip.mjs` | ✅ 7 项 |
+| GUI worker | 脱敏/还原/掩码预览/只读/输出模式/目录输入/加密/预检 | `tests/gui/worker.mjs` | ✅ 67 项 |
 | 映射工作流 | 脱敏→大模型改名换目录→还原；三种来源、跨批次重号、覆盖写回 | `tests/cli/mapping-workflow.mjs` | ✅ 39 项 |
+| 性能 | O(n²) 回归、超长单行、2MB 边界（10MB 手动档） | `tests/perf.mjs` | ✅ 7 项 |
 | 插件层 | 统一包、屏蔽词、显示还原、后台任务 | `tests/js/*.mjs` | ✅ 全绿 |
 | 副本一致性 | core 与插件内嵌副本不漂移 | `tools/check-engine-sync.mjs` | ✅ |
 
 **尚未覆盖**（需补）：
-- 10MB+ 大文件与超长行（性能与内存）
+- 10MB+ 大文件：**已知 O(n²) 边界已实测并写进 `tests/perf.mjs`**（2MB≈30s，
+  10MB 外推超 20 分钟；根因见 §7.1-C3）。常规回归只跑到 2MB，
+  10MB 需 `PII_PERF_HUGE=1` 手动跑
 - **GUI 窗口级交互**（拖拽、确认框、按钮状态、失败提示的**展示**）——业务逻辑
-  已有 54 项测试，但界面这一层完全没验证过。逐项清单见
+  已有 67 项测试，但界面这一层完全没验证过。逐项清单见
   [MANUAL-TEST-CHECKLIST.md](MANUAL-TEST-CHECKLIST.md) A 组
 - 真实 Word/WPS **手工编辑**过的文档（现有语料是代码生成器产出）
-- GUI 打包产物（electron-builder 尚未接入）
+- GUI 打包产物在**干净 Windows** 上的启动与交互（打包与产物校验已就位，见 §7.1-A1）
 
 **语料**：`testdata_v2/` 的 42 份真实 Office 文档已被 `real-corpus.mjs` 覆盖
 （29 docx / 13 xlsx / 1 pptx）。该目录在 `.gitignore` 内，缺素材时测试会 SKIP 并说明，
