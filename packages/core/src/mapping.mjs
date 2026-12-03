@@ -240,12 +240,13 @@ export function writeMappingSet(rootDir, batchName, records, opts = {}) {
  *
  * @param {string} dir 映射库目录（`<根>/.pii-mappings`，或直接给根目录）
  * @param {string|null} [passphrase] 加密批次需要口令才能读到文件列表
+ * @param {{skipCounts?: boolean}} [opts] skipCounts=true 时不解析映射 CSV 的条目数
  * @returns {Array<{batch: string, createdAt: string|null, csvPath: string,
  *                  indexPath: string|null, encrypted: boolean, entries: number|null,
  *                  files: Array<{source: string, output: string, count: number}>,
  *                  readable: boolean, note: string|null}>}
  */
-export function listMappingBatches(dir, passphrase = null) {
+export function listMappingBatches(dir, passphrase = null, opts = {}) {
   // 允许传根目录：若其下存在 .pii-mappings 就用它
   let realDir = dir;
   if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
@@ -273,12 +274,16 @@ export function listMappingBatches(dir, passphrase = null) {
     const head = safeReadHead(csvPath);
     entry.encrypted = isEncryptedText(head);
 
-    // 条目数：解密后按映射 CSV 解析
-    try {
-      entry.entries = readMappingCsv(csvPath, passphrase).size;
-    } catch (e) {
-      entry.readable = false;
-      entry.note = entry.encrypted ? '已加密，需要口令' : e.message;
+    // 条目数：解密后按映射 CSV 解析。
+    // prune 只用时间，跳过这一步能省掉每个批次一次 scrypt 解密
+    // （实测 30 个加密批次 3.2 秒，几乎全耗在这儿）。
+    if (!opts.skipCounts) {
+      try {
+        entry.entries = readMappingCsv(csvPath, passphrase).size;
+      } catch (e) {
+        entry.readable = false;
+        entry.note = entry.encrypted ? '已加密，需要口令' : e.message;
+      }
     }
 
     // 索引里的时间与源文件列表（加密索引同样需要口令）
@@ -319,7 +324,8 @@ export function pruneMappingBatches(dir, opts = {}) {
   const cutoff = Date.now() - olderThanDays * 24 * 3600 * 1000;
   // 必须带口令读：加密批次的 createdAt 在加密的索引里，
   // 不给口令就永远读不到时间，会被 mtime 兜底成"不超期"，等于无法清理。
-  const batches = listMappingBatches(realDir, passphrase);
+  // prune 只看时间与文件，不需要条目数——跳过解密可以快很多
+  const batches = listMappingBatches(realDir, passphrase, { skipCounts: true });
   const removed = [];
   const kept = [];
   let freedBytes = 0;
