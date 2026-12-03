@@ -16,11 +16,12 @@ const CORE = path.join(REPO, 'packages', 'core', 'src');
 const PLUGIN = path.join(REPO, 'plugins', 'dsh-presidio-pii', 'node_pii');
 const FIX = process.argv.includes('--fix');
 
-// hooks.mjs   ：默认路径解析必须按各自布局推断，天然不同。
-// index.mjs   ：core 包的公共出口，插件按内部路径引用，不需要它。
-// io.mjs      ：输出路径与展示工具，供 CLI/GUI 使用。
-// mapping.mjs ：映射库（文件/目录/批次集合），插件用 SQLite 存映射，不需要它。
-const SKIP = new Set(['hooks.mjs', 'index.mjs', 'io.mjs', 'mapping.mjs']);
+// hooks.mjs         ：默认路径解析必须按各自布局推断，天然不同。
+// index.mjs         ：core 包的公共出口，插件按内部路径引用，不需要它。
+// io.mjs            ：输出路径与展示工具，供 CLI/GUI 使用。
+// mapping.mjs       ：映射库（文件/目录/批次集合），插件用 SQLite 存映射，不需要它。
+// mapping-crypto.mjs：映射库加密，只服务于上面的 mapping.mjs，同样不需要进插件。
+const SKIP = new Set(['hooks.mjs', 'index.mjs', 'io.mjs', 'mapping.mjs', 'mapping-crypto.mjs']);
 
 function listMjs(dir) {
   if (!fs.existsSync(dir)) return [];

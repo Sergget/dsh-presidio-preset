@@ -13,7 +13,7 @@ const { parentPort, workerData } = require('node:worker_threads');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { mode, files, outDir, whitelist, overwrite, mappingSource, rulesFile } = workerData;
+const { mode, files, outDir, whitelist, overwrite, mappingSource, rulesFile, passphrase } = workerData;
 
 const SUPPORTED = new Set([
   '.txt', '.md', '.csv', '.json', '.xml', '.html', '.htm', '.eml', '.rtf',
@@ -190,7 +190,7 @@ async function main() {
           const tmp = `${file}.pii-tmp`;
           await CORE.writeUnits(file, tmp, unitMap);
           fs.renameSync(tmp, file);
-          if (rows.length) CORE.writeMappingCsv(file, rows);
+          if (rows.length) CORE.writeMappingCsv(file, rows, { passphrase });
           for (const r of rows) batchRecords.push({ file, source: file, ...r });
           summary.ok++;
           parentPort.postMessage({ kind: 'file', ...base, status: 'redacted', replaced: rows.length, output: file, overwritten: true });
@@ -199,7 +199,7 @@ async function main() {
         const outPath = CORE.outputPathFor(file, 'redacted', outDir, null, outDir ? 'outdir' : 'sibling');
         await CORE.writeUnits(file, outPath, unitMap);
         if (rows.length) {
-          CORE.writeMappingCsv(outPath, rows);
+          CORE.writeMappingCsv(outPath, rows, { passphrase });
           for (const r of rows) batchRecords.push({ file: outPath, source: file, ...r });
         }
         summary.ok++;
@@ -208,7 +208,7 @@ async function main() {
         // restore：映射来源由 core 统一解析（显式 / 产物旁 / 祖先 .pii-mappings）。
         // GUI 的「映射来源」选择框对齐 CLI --mapping：大模型改了文件名/目录后，
         // 用户在这里手动指向映射文件或批次库目录。
-        const found = CORE.resolveMapping(file, mappingSource || null);
+        const found = CORE.resolveMapping(file, mappingSource || null, passphrase || null);
         const map = found.map;
         // 逐文件计数：summary.restored 是累计值，直接用它下发会把
         // 前几个文件的还原数累加到当前文件上，UI 显示的数字是错的。
@@ -259,7 +259,7 @@ async function main() {
       : path.dirname(path.resolve(workFiles[0]));
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     try {
-      mappingSet = CORE.writeMappingSet(setRoot, stamp, batchRecords);
+      mappingSet = CORE.writeMappingSet(setRoot, stamp, batchRecords, { passphrase });
     } catch (e) {
       summary.errors.push({ file: '(映射库)', message: `批次映射库写入失败：${e.message}` });
     }

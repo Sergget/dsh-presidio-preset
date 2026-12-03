@@ -16,6 +16,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { isEncryptedText, encryptText, decryptText } from './mapping-crypto.mjs';
 
 /** 占位符正则 */
 export const PH_RE = /⟦PII:([A-Z_]+):(\d+)⟧/g;
@@ -25,6 +26,9 @@ export const MAPPING_DIR_NAME = '.pii-mappings';
 
 /** CSV 表头，读写共用 */
 export const MAPPING_HEADER = 'idx,ptype,placeholder,original';
+
+/** 加密映射文件的扩展名后缀（`x.csv.enc`），便于与明文区分 */
+export const ENC_SUFFIX = '.enc';
 
 /**
  * 取占位符的实体类型。
@@ -136,15 +140,21 @@ export function parseMapping(text) {
 
 /**
  * 写单个映射文件（紧邻产物）。
+ *
+ * 传 passphrase 时写入加密内容（文件名不变，读侧按首行标识自动识别），
+ * 这样「映射在哪」的定位规则完全不受加密影响。
+ *
  * @param {string} outPath 产物路径，映射写成 `<outPath>.mapping.csv`
  * @param {Array<{placeholder: string, original: string}>} rows
+ * @param {{passphrase?: string}} [opts]
  * @returns {string|null}
  */
-export function writeMappingCsv(outPath, rows) {
+export function writeMappingCsv(outPath, rows, opts = {}) {
   if (!rows.length) return null;
   const p = `${outPath}.mapping.csv`;
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, serializeMapping(rows), 'utf8');
+  const csv = serializeMapping(rows);
+  fs.writeFileSync(p, opts.passphrase ? encryptText(csv, opts.passphrase) : csv, 'utf8');
   return p;
 }
 
@@ -180,9 +190,10 @@ export function uniqueBatchName(dir, base) {
  * @param {string} rootDir 批次根目录
  * @param {string} batchName 批次名（通常用时间戳）
  * @param {Array<{file: string, source: string, placeholder: string, original: string}>} records
- * @returns {{dir: string, file: string, indexPath: string, batch: string}|null}
+ * @param {{passphrase?: string}} [opts] 传口令则批次 CSV 与索引一并加密
+ * @returns {{dir: string, file: string, indexPath: string, batch: string, encrypted: boolean}|null}
  */
-export function writeMappingSet(rootDir, batchName, records) {
+export function writeMappingSet(rootDir, batchName, records, opts = {}) {
   if (!records.length) return null;
   const dir = path.join(rootDir, MAPPING_DIR_NAME);
   fs.mkdirSync(dir, { recursive: true });
@@ -192,11 +203,15 @@ export function writeMappingSet(rootDir, batchName, records) {
 
   // 1. 汇总 CSV：所有文件的映射合一（占位符本身全局唯一，直接合并即可）
   const csvPath = path.join(dir, `${batch}.csv`);
-  fs.writeFileSync(csvPath, serializeMapping(records), 'utf8');
+  const csv = serializeMapping(records);
+  fs.writeFileSync(csvPath, opts.passphrase ? encryptText(csv, opts.passphrase) : csv, 'utf8');
 
   // 2. 索引 JSON：记录这次处理了哪些源文件、各自产出在哪
   //    先按 file 归并计数（O(n)），再生成 files 数组；
   //    旧写法在 map 回调里对每个 file 全量 filter，是 O(n²)。
+  //
+  //    索引同样加密：文件名本身可能就是 PII（「张三-2026工资.xlsx」），
+  //    只加密码表而不加密索引，等于把姓名留在盘上。
   const perFile = new Map();
   for (const r of records) {
     const cur = perFile.get(r.file);
@@ -210,18 +225,26 @@ export function writeMappingSet(rootDir, batchName, records) {
     files: [...perFile.values()],
   };
   const indexPath = path.join(dir, `${batch}.index.json`);
-  fs.writeFileSync(indexPath, JSON.stringify(index, null, 2), 'utf8');
+  const indexJson = JSON.stringify(index, null, 2);
+  fs.writeFileSync(indexPath, opts.passphrase ? encryptText(indexJson, opts.passphrase) : indexJson, 'utf8');
 
-  return { dir, file: csvPath, indexPath, batch };
+  return { dir, file: csvPath, indexPath, batch, encrypted: Boolean(opts.passphrase) };
 }
 
 /**
- * 读一个映射 CSV。
+ * 读一个映射 CSV（明文或加密容器均可）。
+ *
+ * 加密文件未提供口令时抛错而不是返回空 Map——静默返回空会让调用方
+ * 以为「没有映射」，进而放弃还原却不报警。
+ *
  * @param {string} csvPath
+ * @param {string|null} [passphrase]
  * @returns {Map<string, string>}
  */
-export function readMappingCsv(csvPath) {
-  return parseMapping(fs.readFileSync(csvPath, 'utf8'));
+export function readMappingCsv(csvPath, passphrase = null) {
+  const raw = fs.readFileSync(csvPath, 'utf8');
+  if (isEncryptedText(raw)) return parseMapping(decryptText(raw, passphrase));
+  return parseMapping(raw);
 }
 
 /**
@@ -236,9 +259,11 @@ export function readMappingCsv(csvPath) {
  * 并在返回值里报告冲突数，由调用方决定是否提示用户。
  *
  * @param {string} dir
- * @returns {{map: Map<string,string>, sources: string[], conflicts: number}}
+ * @param {string|null} [passphrase] 遇到加密映射时用它解密
+ * @returns {{map: Map<string,string>, sources: string[], conflicts: number,
+ *            conflictDetails: Map, encrypted: string[], decryptFailed: string[]}}
  */
-export function collectMappingsInDir(dir) {
+export function collectMappingsInDir(dir, passphrase = null) {
   const map = new Map();
   // 冲突详情：占位符 → 出现过的不同原文（带来源）。还原时这类占位符不能猜，
   // 猜错就是把 A 的姓名填进 B 的文件，比"没还原"严重得多。
@@ -246,6 +271,10 @@ export function collectMappingsInDir(dir) {
   // 每个占位符的**首个**来源文件，用于冲突详情里回溯"这份原文来自哪"
   const firstSource = new Map();
   const sources = [];
+  // 加密来源与解密失败的来源：没口令时用户必须知道「文件在，但我读不了」，
+  // 而不是看到一句笼统的「未找到映射」。
+  const encrypted = [];
+  const decryptFailed = [];
 
   const csvFiles = [];
   const walk = (d, depth = 0) => {
@@ -269,7 +298,17 @@ export function collectMappingsInDir(dir) {
 
   for (const f of csvFiles) {
     let m;
-    try { m = readMappingCsv(f); } catch { continue; }
+    try {
+      m = readMappingCsv(f, passphrase);
+    } catch (e) {
+      // 加密但没口令 / 口令错：记录下来交给调用方提示，不能当成"这里没有映射"
+      if (isEncryptedText(safeReadHead(f))) {
+        encrypted.push(f);
+        decryptFailed.push(f);
+      }
+      continue;
+    }
+    if (isEncryptedText(safeReadHead(f))) encrypted.push(f);
     sources.push(f);
     for (const [k, v] of m) {
       if (!map.has(k)) {
@@ -288,7 +327,30 @@ export function collectMappingsInDir(dir) {
   // 调用方通过 conflicts > 0 与 conflictDetails 提示用户指定单个批次。
   for (const k of conflictDetails.keys()) map.delete(k);
 
-  return { map, sources, conflicts: conflictDetails.size, conflictDetails };
+  return {
+    map, sources, conflicts: conflictDetails.size, conflictDetails,
+    encrypted, decryptFailed,
+  };
+}
+
+/**
+ * 只读文件开头几行，判断是不是加密容器（避免为判断格式整文件读取）。
+ * @param {string} f
+ * @returns {string}
+ */
+function safeReadHead(f) {
+  try {
+    const fd = fs.openSync(f, 'r');
+    try {
+      const buf = Buffer.alloc(64);
+      const n = fs.readSync(fd, buf, 0, 64, 0);
+      return buf.subarray(0, n).toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -300,20 +362,29 @@ export function collectMappingsInDir(dir) {
  *
  * @param {string} file 待还原文件
  * @param {string|null} explicit 用户显式指定的映射文件或目录
+ * @param {string|null} [passphrase] 映射库口令（加密时需要）
  * @returns {{map: Map<string,string>, sources: string[], conflicts: number, via: string}}
  * @throws 找不到任何映射时抛出
  */
-export function resolveMapping(file, explicit = null) {
+export function resolveMapping(file, explicit = null, passphrase = null) {
   // 1. 显式来源
   if (explicit) {
     const st = fs.existsSync(explicit) ? fs.statSync(explicit) : null;
     if (!st) throw new Error(`指定的映射路径不存在: ${explicit}`);
     if (st.isDirectory()) {
-      const r = collectMappingsInDir(explicit);
-      if (!r.map.size && !r.conflicts) throw new Error(`目录内没有找到映射文件: ${explicit}`);
+      const r = collectMappingsInDir(explicit, passphrase);
+      // 有加密文件却没口令时，"没找到映射"是误导性的——必须让用户知道要提供口令
+      if (!r.map.size && !r.conflicts) {
+        if (r.decryptFailed.length) {
+          throw new Error(
+            `目录内有加密映射但无法解密（需要 --passphrase-file 或环境变量 PII_MAPPING_PASSPHRASE）: ${r.decryptFailed.join(', ')}`,
+          );
+        }
+        throw new Error(`目录内没有找到映射文件: ${explicit}`);
+      }
       return { ...r, via: 'explicit-dir' };
     }
-    const map = readMappingCsv(explicit);
+    const map = readMappingCsv(explicit, passphrase);
     return { map, sources: [explicit], conflicts: 0, conflictDetails: new Map(), via: 'explicit-file' };
   }
 
@@ -321,7 +392,7 @@ export function resolveMapping(file, explicit = null) {
   const sibling = `${file}.mapping.csv`;
   if (fs.existsSync(sibling)) {
     return {
-      map: readMappingCsv(sibling), sources: [sibling],
+      map: readMappingCsv(sibling, passphrase), sources: [sibling],
       conflicts: 0, conflictDetails: new Map(), via: 'sibling',
     };
   }
@@ -331,10 +402,16 @@ export function resolveMapping(file, explicit = null) {
   for (let i = 0; i < 5; i++) {
     const candidate = path.join(dir, MAPPING_DIR_NAME);
     if (fs.existsSync(candidate)) {
-      const r = collectMappingsInDir(candidate);
+      const r = collectMappingsInDir(candidate, passphrase);
       // 有冲突时 map 可能为空，但这不是"没找到映射"——必须把冲突信息
       // 交给调用方提示用户，否则用户只会看到一句误导性的"未找到"。
       if (r.map.size || r.conflicts) return { ...r, via: 'ancestor-set' };
+      // 同上：加密映射解不开时必须明说，不能让用户去找不存在的明文文件
+      if (r.decryptFailed.length) {
+        throw new Error(
+          `祖先目录有加密映射但无法解密（需要 --passphrase-file 或环境变量 PII_MAPPING_PASSPHRASE）: ${candidate}`,
+        );
+      }
     }
     const up = path.dirname(dir);
     if (up === dir) break;

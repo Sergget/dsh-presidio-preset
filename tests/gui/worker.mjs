@@ -27,10 +27,10 @@ function check(name, cond, detail = '') {
  * 跑一次 worker 任务，收集全部消息。
  * @returns {Promise<{messages: object[], summary: object|null, code: number}>}
  */
-function runWorker(mode, files, outDir = null, overwrite = false, whitelist = [], mappingSource = null, rulesFile = null) {
+function runWorker(mode, files, outDir = null, overwrite = false, whitelist = [], mappingSource = null, rulesFile = null, passphrase = null) {
   return new Promise((resolve) => {
     const messages = [];
-    const w = new Worker(WORKER, { workerData: { mode, files, outDir, whitelist, overwrite, mappingSource, rulesFile } });
+    const w = new Worker(WORKER, { workerData: { mode, files, outDir, whitelist, overwrite, mappingSource, rulesFile, passphrase } });
     w.on('message', (m) => messages.push(m));
     w.on('error', (e) => messages.push({ kind: 'error', message: e.message }));
     w.on('exit', (code) => {
@@ -331,6 +331,40 @@ try {
   const r13b = await runWorker('scan', [f13d], null, false, [], null, rules13);
   const s13 = r13b.messages.find((m) => m.kind === 'file');
   check('custom rules hit SECRET_CODE 1', s13?.hits === 1, JSON.stringify(s13));
+
+  // section 14: 映射库加密（GUI 与 CLI 同口径）
+  console.log('\n[映射库加密]');
+  const d14 = path.join(tmp, 'crypto');
+  fs.mkdirSync(d14, { recursive: true });
+  const f14 = path.join(d14, 'staff.txt');
+  fs.writeFileSync(f14, SAMPLE, 'utf8');
+  const PW = 'gui-test-passphrase';
+  const r14 = await runWorker('redact', [f14], null, false, [], null, null, PW);
+  check('加密脱敏成功', r14.summary?.ok === 1, JSON.stringify(r14.summary));
+  const map14 = path.join(d14, 'staff-redacted', 'staff.txt.mapping.csv');
+  const mapRaw = fs.existsSync(map14) ? fs.readFileSync(map14, 'utf8') : '';
+  check('映射文件已加密', mapRaw.startsWith('PII-MAPPING-ENCRYPTED v1'), mapRaw.slice(0, 40));
+  check('盘上无姓名明文', !mapRaw.includes('张伟'));
+  check('批次库标记为加密', r14.summary?.mappingSet?.encrypted === true,
+    JSON.stringify(r14.summary?.mappingSet));
+
+  // 正确口令还原
+  const red14 = path.join(d14, 'staff-redacted', 'staff.txt');
+  const r14b = await runWorker('restore', [red14], null, false, [], null, null, PW);
+  const m14 = r14b.messages.find((m) => m.kind === 'file');
+  check('正确口令还原 3 处', m14?.restored === 3, JSON.stringify(m14));
+  const out14 = path.join(d14, 'staff-restored', 'staff.txt');
+  check('还原内容与原文件一致',
+    fs.existsSync(out14) && fs.readFileSync(out14, 'utf8') === SAMPLE,
+    fs.existsSync(out14) ? JSON.stringify(fs.readFileSync(out14, 'utf8')) : 'missing');
+
+  // 错误口令必须报错，不能静默留下占位符
+  const r14c = await runWorker('restore', [red14], null, false, [], null, null, 'wrong-passphrase');
+  const m14c = r14c.messages.find((m) => m.kind === 'file');
+  check('错误口令明确失败', m14c?.status === 'failed' || r14c.summary?.failed === 1,
+    JSON.stringify(m14c || r14c.summary));
+  check('错误口令提示解密失败',
+    JSON.stringify(r14c.messages).includes('解密失败'), JSON.stringify(r14c.messages).slice(0, 200));
 
 console.log(`\nGUI_WORKER ${pass} passed, ${failures.length} failed`);
 if (failures.length) {

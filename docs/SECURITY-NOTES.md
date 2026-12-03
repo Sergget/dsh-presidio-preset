@@ -125,8 +125,10 @@ Node 引擎**只支持 JSON 正则规则**。`node_pii/custom_rules.mjs` 遇到 
 |---|---|---|
 | base64 / UTF-16 / 图片内文字 | 编码后的 PII 不识别；图片文字不 OCR | [DECISION-shell-redaction.md](DECISION-shell-redaction.md) §3 |
 | **Office 二进制在 DSH 插件侧不可处理** | 插件只做纯文本拦截，shell 里直接读 `.docx`/`.xlsx`/`.pptx` 会得到乱码，等于绕过脱敏。**处置**：这类文件必须走 CLI/GUI（它们有文档层），插件侧只发告警提示 | 插件 `guard.js` 的 office 告警分支 |
-| **映射文件是明文钥匙** | CLI/GUI 的 `redact` 生成两类映射，**都是明文原文**，等同还原钥匙：<br>① 产物旁 `<产物>.mapping.csv`<br>② 输出目录的 `.pii-mappings/<批次>.csv`（汇总）+ `.index.json`（记录源文件名）<br>误把目录整体外发就会连钥匙一起泄露，脱敏完全失效。**批次库比单文件映射更危险**——一份文件含该批次全部原文 | `packages/core/src/mapping.mjs`；CLI 输出时显式警告 |
-| **映射库尚未加密** | `.pii-mappings/*.csv` 与 `.index.json` 都以明文落盘，仅有文件系统权限保护。用户很难时刻记住「别把 .pii-mappings 发出去」。这是当前最大的实际泄露面 | **待办**：加 `--encrypt`，用口令派生密钥（scrypt + AES-GCM），还原时输入口令。见 PLAN-productization §7.1-B1 |
+| **映射文件默认是明文钥匙** | CLI/GUI 的 `redact` 生成两类映射：<br>① 产物旁 `<产物>.mapping.csv`<br>② 输出目录的 `.pii-mappings/<批次>.csv`（汇总）+ `.index.json`（记录源文件名）<br>**默认明文**，误把目录整体外发就会连钥匙一起泄露。**已提供加密**（`--encrypt` + 口令，scrypt+AES-256-GCM，CSV 与索引一并加密），但**默认不开启**——口令丢失等于永久无法还原，是否开启由用户判断 | `packages/core/src/mapping-crypto.mjs`；CLI 输出时按加密状态给不同警告 |
+| **加密只管映射，不管产物** | 加密后 `.pii-mappings` 可以安全外发/归档，但**脱敏产物本身仍应只发必要的人**。加密不提供防篡改之外的访问控制——口令一旦泄漏，密文等同明文 | 同上；`decryptText` 用 GCM 校验，密文被改动会报错而不是返回半截内容 |
+| **索引同样加密** | `.index.json` 记录源文件名，文件名本身可能就是 PII（`张三-2026工资.xlsx`）。因此加密与映射 CSV 同口径，不能只加密码表 | `writeMappingSet(..., {passphrase})` |
+| **映射库会随批次累积** | `.pii-mappings/` 每跑一次脱敏就多一对文件，永不自动清理，且没有 `prune` 子命令。**处置：用 `--encrypt` 减少明文面** | **待办**：见 PLAN-productization §7.1-B3 |
 | **索引泄露文件名** | `.index.json` 记录源文件名与产物的对应关系。文件名本身可能就是 PII（`张三-2026工资.xlsx`），即使内容已脱敏 | 加密方案应同时覆盖索引；或提供 `--no-index` 只写 CSV |
 | **跨批次占位符重号** | 每次脱敏的占位符都从 `0001` 开始，多个批次合并时同一占位符会指向不同原文。**当前处置：冲突项一律不还原、原样保留占位符并打印冲突详情**——宁可留占位符，也不猜（猜错等于把甲的原文填进乙的文件，比不还原严重得多） | `collectMappingsInDir()` 剔除冲突项；CLI 还原后打印冲突候选与来源 |
 | **映射库会随批次累积** | `.pii-mappings/` 每跑一次脱敏就多一对文件，永不自动清理。里面全是明文，**积累越多泄露面越大**，且没有 `prune` 子命令 | **待办**：见 PLAN-productization §7.1-B3 |

@@ -127,7 +127,7 @@ ipcMain.handle('shell:openPath', async (_evt, target) => {
 /**
  * 启动批量任务。实际工作交给 worker，进度通过同一个 channel 回传。
  * @param {'redact'|'scan'|'restore'} mode
- * @param {{files: string[], outDir: string|null, whitelist: string[], mappingSource?: string|null, rulesFile?: string|null}} payload
+ * @param {{files: string[], outDir: string|null, whitelist: string[], mappingSource?: string|null, rulesFile?: string|null, passphrase?: string|null}} payload
  */
 ipcMain.handle('task:start', async (evt, mode, payload) => {
   // 渲染进程传来的 mode 不做白名单校验就会直接进 workerData——

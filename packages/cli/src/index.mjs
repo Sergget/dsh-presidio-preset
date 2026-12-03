@@ -39,6 +39,8 @@ const USAGE_TEXT = `用法:
   --whitelist <文件> 白名单（每行一个词，# 开头为注释）
   --rules <文件>     JSON 正则规则文件
   --report <文件>    处理报告（JSON）
+  --encrypt          映射库加密写入（口令见下）
+  --passphrase-file <文件>  口令文件（首行即口令，仅脱敏/还原时读，不落日志）
   -h, --help         显示本帮助
 
 说明:
@@ -48,6 +50,8 @@ const USAGE_TEXT = `用法:
   - 每次脱敏都会在输出目录的 .pii-mappings/ 下汇总一份批次映射库，
     经大模型处理导致文件改名/换目录时，还原用 --mapping 指向该目录即可
   - 映射文件含明文原文，等同还原钥匙，勿与产物一起外发
+  - --encrypt 用 scrypt+AES-256-GCM 加密映射库；口令优先取环境变量
+    PII_MAPPING_PASSPHRASE，其次 --passphrase-file，两者都没有则报错
   - 只读格式（.pdf/.doc）只做检测，不写回原格式
 `;
 
@@ -63,6 +67,8 @@ function parseArgs(argv) {
     mappingCsv: false, overwrite: false, force: false,
     mapping: null,         // 还原时显式指定的映射来源（文件或目录）
     mappingDir: null,      // 脱敏时汇总映射库的落点，默认与 -o/输入目录同级
+    encrypt: false,        // 映射库加密写入
+    passphraseFile: null,  // 口令文件（首行即口令）
   };
   const inputs = [];
   for (let i = 0; i < rest.length; i++) {
@@ -76,6 +82,8 @@ function parseArgs(argv) {
     else if (a === '--rules') { opts.rules = rest[++i]; }
     else if (a === '--report') { opts.report = rest[++i]; }
     else if (a === '--mapping-csv') { opts.mappingCsv = true; }
+    else if (a === '--encrypt') { opts.encrypt = true; }
+    else if (a === '--passphrase-file') { opts.passphraseFile = rest[++i]; }
     else if (a === '-h' || a === '--help') { opts.help = true; }
     else if (a.startsWith('-')) { throw new Error(`未知选项: ${a}`); }
     else inputs.push(a);
@@ -126,6 +134,33 @@ function expandInputs(inputs) {
 }
 
 /**
+ * 取映射库口令。
+ *
+ * 口令**绝不从命令行参数读**——argv 在 `ps` 里可见，也会进 shell 历史。
+ * 优先级：环境变量 PII_MAPPING_PASSPHRASE > --passphrase-file 的首行。
+ *
+ * @param {object} opts 已解析的命令行选项
+ * @param {boolean} required 是否必须有口令（--encrypt 或读加密映射时为真）
+ * @returns {string|null}
+ */
+function readPassphrase(opts, required) {
+  const fromEnv = process.env.PII_MAPPING_PASSPHRASE;
+  if (fromEnv) return fromEnv;
+  if (opts.passphraseFile) {
+    if (!fs.existsSync(opts.passphraseFile)) {
+      throw new Error(`口令文件不存在: ${opts.passphraseFile}`);
+    }
+    const line = fs.readFileSync(opts.passphraseFile, 'utf8').replace(/^﻿/, '').split(/\r?\n/)[0];
+    if (!line) throw new Error(`口令文件为空: ${opts.passphraseFile}`);
+    return line;
+  }
+  if (required) {
+    throw new Error('需要口令：设置环境变量 PII_MAPPING_PASSPHRASE，或用 --passphrase-file 指定口令文件（命令行传口令会留在 shell 历史里，不支持）');
+  }
+  return null;
+}
+
+/**
  * 构造引擎；只传显式配置，避免隐式读 preset。
  * @param {object} opts
  * @returns {Engine}
@@ -144,7 +179,7 @@ function makeEngine(opts) {
  * 处理单个文件。
  * @returns {Promise<object>} 单文件结果
  */
-async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords) {
+async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords, passphrase) {
   const res = { file, mode, ok: false, units: 0, replaced: 0, restored: 0, entities: {}, note: null, error: null };
   try {
     const { units, writable, note } = await extractUnits(file);
@@ -197,7 +232,7 @@ async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords)
     } else {
       // restore：映射来源支持"显式指定 / 产物旁 / 祖先目录映射库"三级回退。
       // 显式 --mapping 优先级最高——因为大模型处理后的文件路径往往与原产物无关。
-      const found = resolveMapping(file, opts.mapping);
+      const found = resolveMapping(file, opts.mapping, passphrase);
       const map = found.map;
       for (const u of units) {
         const { text, n } = restoreWithMap(u.text, map);
@@ -238,7 +273,7 @@ async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords)
       // 覆盖模式下原文件名不变，映射用标准命名 <原文件>.mapping.csv，
       // 这样 restore 的 findMappingFor 能直接找到，无需特殊分支。
       if (mode === 'redact' && mappingRows.length) {
-        res.mappingFile = writeMappingCsv(file, mappingRows);
+        res.mappingFile = writeMappingCsv(file, mappingRows, { passphrase });
         // 覆盖模式同样要进批次映射库：用户覆盖写回后把文件交给大模型，
         // 输出路径照样会变，没有批次库就没法还原。
         for (const r of mappingRows) batchRecords.push({ file, source: file, ...r });
@@ -255,7 +290,7 @@ async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords)
     // 脱敏产物落盘映射：restore 靠它跨进程还原。
     // 映射与产物同目录同前缀，格式由 core 统一（含表头、BOM、类型列）。
     if (mode === 'redact' && mappingRows.length) {
-      res.mappingFile = writeMappingCsv(outPath, mappingRows);
+      res.mappingFile = writeMappingCsv(outPath, mappingRows, { passphrase });
       // 同时把这一条的映射登记到批次集合，供汇总写库
       for (const r of mappingRows) batchRecords.push({ file: outPath, source: file, ...r });
     }
@@ -322,6 +357,17 @@ async function main() {
   const engine = makeEngine(opts);
   const sid = engine.registry.createSession();
 
+  // 口令只在需要时求值：redact 且 --encrypt、restore 且映射已加密。
+  // 加密封装只作用于映射库，不影响输入文件本身的读写。
+  let passphrase = null;
+  try {
+    if (cmd === 'redact' && opts.encrypt) passphrase = readPassphrase(opts, true);
+    else if (cmd === 'restore') passphrase = readPassphrase(opts, false);
+  } catch (e) {
+    process.stderr.write(`错误: ${e.message}\n`);
+    return EXIT.USAGE;
+  }
+
   // baseDir 用于在 -o 输出目录下保留相对结构。
   // 取「所有输入文件所在目录的公共祖先」——若用 process.cwd()，输入在别的
   // 盘符/目录时 path.relative 会返回绝对路径，拼进 outDir 后变成非法路径。
@@ -347,7 +393,7 @@ async function main() {
   // 用于在大模型处理导致路径/文件名变化后仍能还原。
   const batchRecords = [];
   for (const f of files) {
-    const r = await processFile(f, cmd, engine, sid, opts, baseDir, batchRecords);
+    const r = await processFile(f, cmd, engine, sid, opts, baseDir, batchRecords, passphrase);
     results.push(r);
     const status = r.ok ? 'OK  ' : 'FAIL';
     const detail = r.error ? ` (${r.error})`
@@ -368,11 +414,14 @@ async function main() {
   if (cmd === 'restore') process.stdout.write(`，累计还原 ${totalRestored} 处`);
   process.stdout.write('\n');
 
-  // 映射文件含明文原文，等同钥匙；必须提示用户，避免连同脱敏产物一起外发。
+  // 映射文件含原文，等同钥匙；必须提示用户，避免连同脱敏产物一起外发。
+  // 加密后仍要提示——钥匙仍然在，只是锁上了，口令丢了就还原不了。
   const withMapping = results.filter((r) => r.mappingFile);
   if (withMapping.length) {
     process.stdout.write(
-      '\n⚠ 已生成映射文件（含明文原文，等同还原钥匙）：\n'
+      (passphrase
+        ? '\n⚠ 已生成映射文件（已加密，口令遗失则无法还原）：\n'
+        : '\n⚠ 已生成映射文件（含明文原文，等同还原钥匙）：\n')
       + withMapping.map((r) => `    ${r.mappingFile}`).join('\n')
       + '\n  对外只发脱敏产物，切勿把 .mapping.csv 一起发出去。\n',
     );
@@ -435,7 +484,7 @@ async function main() {
       : (opts.outDir ? path.resolve(opts.outDir) : baseDir);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     try {
-      mappingSet = writeMappingSet(setRoot, stamp, batchRecords);
+      mappingSet = writeMappingSet(setRoot, stamp, batchRecords, { passphrase });
     } catch (e) {
       process.stderr.write(`警告: 批次映射库写入失败（${e.message}）\n`);
     }
@@ -445,7 +494,11 @@ async function main() {
         + `    目录  ${mappingSet.dir}\n`
         + `    汇总  ${mappingSet.file}\n`
         + `    索引  ${mappingSet.indexPath}\n`
-        + `  共 ${batchRecords.length} 条映射，覆盖 ${withMapping.length} 个文件。\n`,
+        + `  共 ${batchRecords.length} 条映射，覆盖 ${withMapping.length} 个文件。\n`
+        + (mappingSet.encrypted
+          ? `  已加密（scrypt + AES-256-GCM）：还原时必须提供同一口令，\n`
+            + `  否则会报「口令错误或文件已被改动」，不会静默还原失败。\n`
+          : `  ⚠ 明文存储：含原文，等同还原钥匙，切勿与产物一起外发。\n`),
       );
     }
   }

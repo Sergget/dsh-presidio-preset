@@ -296,11 +296,15 @@ for (const mode of ['redact', 'restore']) {
     resetUI(mode);
     // ISSUES#5：白名单来自每模式的 textarea（restore 页无白名单，置空）
     const whitelist = mode === 'restore' ? [] : parseWhitelist(`whitelist-${mode}`);
+    // 映射库口令：只随本次任务传给 worker，不写 localStorage、不落日志。
+    // 留空即不加密（保持旧行为），还原页留空则由 worker 报「需要口令」。
+    const passphrase = ($(`passphrase-${mode}`)?.value ?? '').trim() || null;
     await window.api.startTask(mode, {
       files: state.files[mode],
       outDir: overwrite ? null : state.outDir[mode],
       overwrite,
       whitelist,
+      passphrase,
       // CLI 对齐：--rules（脱敏/检测）与 --mapping（还原）
       rulesFile: mode === 'restore' ? null : state.rulesFile,
       mappingSource: mode === 'restore' ? state.mappingSource : null,
