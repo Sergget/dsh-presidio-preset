@@ -21,6 +21,7 @@ import {
 import {
   writeMappingCsv, readMappingCsv, restoreWithMap, resolveMapping,
   writeMappingSet, inspectPlaceholders, findNearPlaceholders, MAPPING_DIR_NAME,
+  listMappingBatches, pruneMappingBatches,
 } from '@dsh-pii/core/mapping';
 
 const EXIT = { OK: 0, FAIL: 1, USAGE: 2, UNSUPPORTED: 3 };
@@ -29,6 +30,8 @@ const USAGE_TEXT = `用法:
   pii redact  <文件|目录>... [选项]
   pii restore <文件|目录>... [选项]
   pii scan    <文件|目录>... [选项]      只检测不落盘
+  pii mappings list  <目录>... [选项]    列出映射库里的批次
+  pii mappings prune <目录>... [选项]    清理旧批次（默认只报告不删）
 
 选项:
   -o, --out <目录>   输出到指定目录（保留相对结构，文件名加 -redacted/-restored）
@@ -41,6 +44,8 @@ const USAGE_TEXT = `用法:
   --report <文件>    处理报告（JSON）
   --encrypt          映射库加密写入（口令见下）
   --passphrase-file <文件>  口令文件（首行即口令，仅脱敏/还原时读，不落日志）
+  --older-than <天>   mappings prune：清理多少天前的批次（默认 30）
+  --yes              mappings prune：确认真正删除（不加则只报告）
   -h, --help         显示本帮助
 
 说明:
@@ -63,7 +68,9 @@ const USAGE_TEXT = `用法:
  * @returns {{cmd: string, inputs: string[], opts: object}}
  */
 function parseArgs(argv) {
-  const [cmd, ...rest] = argv;
+  // mappings 子命令：pii mappings <list|prune> <目录>...
+  const [rawCmd, ...rest] = argv;
+  const cmd = rawCmd === 'mappings' && rest.length ? `mappings ${rest.shift()}` : rawCmd;
   const opts = {
     outDir: null, whitelist: null, rules: null, report: null,
     mappingCsv: false, overwrite: false, force: false,
@@ -71,6 +78,8 @@ function parseArgs(argv) {
     mappingDir: null,      // 脱敏时汇总映射库的落点，默认与 -o/输入目录同级
     encrypt: false,        // 映射库加密写入
     passphraseFile: null,  // 口令文件（首行即口令）
+    olderThan: 30,         // mappings prune：清理多少天前的批次
+    yes: false,            // mappings prune：确认真正删除
   };
   const inputs = [];
   for (let i = 0; i < rest.length; i++) {
@@ -86,6 +95,8 @@ function parseArgs(argv) {
     else if (a === '--mapping-csv') { opts.mappingCsv = true; }
     else if (a === '--encrypt') { opts.encrypt = true; }
     else if (a === '--passphrase-file') { opts.passphraseFile = rest[++i]; }
+    else if (a === '--older-than') { opts.olderThan = Number(rest[++i]); }
+    else if (a === '--yes') { opts.yes = true; }
     else if (a === '-h' || a === '--help') { opts.help = true; }
     else if (a.startsWith('-')) { throw new Error(`未知选项: ${a}`); }
     else inputs.push(a);
@@ -316,6 +327,92 @@ async function processFile(file, mode, engine, sid, opts, baseDir, batchRecords,
 }
 
 /**
+ * 处理 `pii mappings list|prune`。
+ *
+ * 这两个子命令只碰映射库，不读写任何内容文件。prune 默认只报告不删——
+ * 映射是还原的唯一钥匙，删掉就再也还原不了那批产物，必须显式 --yes。
+ *
+ * @param {'list'|'prune'} sub
+ * @param {string[]} inputs 映射库目录（或其父目录）
+ * @param {object} opts
+ * @returns {number} 退出码
+ */
+function runMappings(sub, inputs, opts) {
+  if (sub !== 'list' && sub !== 'prune') {
+    process.stderr.write(`未知子命令: mappings ${sub}\n可用: mappings list | mappings prune\n`);
+    return EXIT.USAGE;
+  }
+  if (!inputs.length) {
+    process.stderr.write('错误: 未指定映射库目录\n');
+    return EXIT.USAGE;
+  }
+
+  let passphrase = null;
+  try {
+    passphrase = readPassphrase(opts, false);
+  } catch (e) {
+    process.stderr.write(`错误: ${e.message}\n`);
+    return EXIT.USAGE;
+  }
+
+  let any = false;
+  for (const dir of inputs) {
+    if (!fs.existsSync(dir)) {
+      process.stderr.write(`错误: 目录不存在: ${dir}\n`);
+      continue;
+    }
+    const batches = listMappingBatches(dir, passphrase);
+    if (!batches.length) continue;
+    any = true;
+
+    if (sub === 'list') {
+      process.stdout.write(`\n${dir}\n`);
+      process.stdout.write(`  ${'批次'.padEnd(24)} ${'时间'.padEnd(21)} ${'条目'.padStart(6)}  文件数  加密\n`);
+      for (const b of batches) {
+        const when = b.createdAt ? b.createdAt.replace('T', ' ').slice(0, 19) : '(未知)';
+        const entries = b.readable ? String(b.entries).padStart(6) : '  —   ';
+        process.stdout.write(
+          `  ${b.batch.padEnd(24)} ${when.padEnd(21)} ${entries}  ${String(b.files.length).padStart(6)}  `
+          + `${b.encrypted ? '是' : '否'}${b.note ? `  (${b.note})` : ''}\n`,
+        );
+      }
+      const total = batches.reduce((s, b) => s + (b.entries || 0), 0);
+      process.stdout.write(`  共 ${batches.length} 个批次，${total} 条映射。\n`);
+      const files = new Set(batches.flatMap((b) => b.files.map((f) => f.source)));
+      if (files.size) {
+        process.stdout.write('  涉及源文件：\n');
+        for (const f of [...files].slice(0, 20)) process.stdout.write(`    ${f}\n`);
+        if (files.size > 20) process.stdout.write(`    …（共 ${files.size} 个）\n`);
+      }
+      continue;
+    }
+
+    // prune：默认干跑。--yes 才真删。
+    const dryRun = !opts.yes;
+    const r = pruneMappingBatches(dir, { olderThanDays: opts.olderThan, dryRun, passphrase });
+    process.stdout.write(`\n${dir}\n`);
+    if (!r.removed.length) {
+      process.stdout.write(`  没有超过 ${opts.olderThan} 天的批次，无需清理。\n`);
+      continue;
+    }
+    process.stdout.write(
+      `  ${dryRun ? '将清理' : '已清理'} ${r.removed.length} 个超过 ${opts.olderThan} 天的批次`
+      + `（${(r.freedBytes / 1024).toFixed(1)} KB），保留 ${r.kept.length} 个：\n`
+      + r.removed.map((b) => `    ${b}`).join('\n') + '\n',
+    );
+    if (dryRun) {
+      process.stdout.write(
+        '  这是预演，没有删任何文件。映射是还原的唯一钥匙，删掉就无法再还原那批产物。\n'
+        + '  确认无误后加 --yes 执行删除。\n',
+      );
+    }
+  }
+
+  if (!any) process.stdout.write('未找到映射库（目录下没有 .pii-mappings/ 或里面没有批次）。\n');
+  return EXIT.OK;
+}
+
+/**
  * 主流程。
  */
 async function main() {
@@ -333,9 +430,14 @@ async function main() {
     return EXIT.USAGE;
   }
   const { cmd, inputs, opts } = parsed;
-  if (!['redact', 'restore', 'scan'].includes(cmd)) {
+  if (!['redact', 'restore', 'scan', 'mappings list', 'mappings prune'].includes(cmd)) {
     process.stderr.write(`未知命令: ${cmd}\n\n${USAGE_TEXT}`);
     return EXIT.USAGE;
+  }
+
+  // mappings 子命令：只读/清理映射库，不处理文件内容，尽早分流。
+  if (cmd.startsWith('mappings ')) {
+    return runMappings(cmd.slice('mappings '.length), inputs, opts);
   }
   if (!inputs.length) {
     process.stderr.write('错误: 未指定输入文件\n');

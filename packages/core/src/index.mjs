@@ -22,6 +22,7 @@ export {
   mappingPathFor, writeMappingCsv, readMappingCsv, writeMappingSet, uniqueBatchName,
   collectMappingsInDir, resolveMapping, findMappingFor, restoreWithMap,
   inspectPlaceholders, findNearPlaceholders, serializeMapping, parseMapping,
+  listMappingBatches, pruneMappingBatches,
 } from './mapping.mjs';
 
 // 默认导出保留 Engine，兼容 `import Engine from '@dsh-pii/core'` 的写法

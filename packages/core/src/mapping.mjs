@@ -232,6 +232,125 @@ export function writeMappingSet(rootDir, batchName, records, opts = {}) {
 }
 
 /**
+ * 列出映射库目录下的批次。
+ *
+ * 为什么需要：`.pii-mappings/` 每跑一次脱敏就多一对文件，永不自动清理。
+ * 用户面对一堆时间戳命名的文件，既不知道哪批是哪个文件、也不敢删。
+ * 这个函数把批次读成可读的清单（时间 / 源文件 / 条目数 / 是否加密）。
+ *
+ * @param {string} dir 映射库目录（`<根>/.pii-mappings`，或直接给根目录）
+ * @param {string|null} [passphrase] 加密批次需要口令才能读到文件列表
+ * @returns {Array<{batch: string, createdAt: string|null, csvPath: string,
+ *                  indexPath: string|null, encrypted: boolean, entries: number|null,
+ *                  files: Array<{source: string, output: string, count: number}>,
+ *                  readable: boolean, note: string|null}>}
+ */
+export function listMappingBatches(dir, passphrase = null) {
+  // 允许传根目录：若其下存在 .pii-mappings 就用它
+  let realDir = dir;
+  if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+    const sub = path.join(dir, MAPPING_DIR_NAME);
+    if (fs.existsSync(sub) && fs.statSync(sub).isDirectory()) realDir = sub;
+  } else {
+    return [];
+  }
+
+  let names;
+  try { names = fs.readdirSync(realDir); } catch { return []; }
+
+  const batches = names.filter((n) => n.endsWith('.csv')).map((n) => n.slice(0, -4)).sort();
+  const out = [];
+  for (const batch of batches) {
+    const csvPath = path.join(realDir, `${batch}.csv`);
+    const idxPath = path.join(realDir, `${batch}.index.json`);
+    const entry = {
+      batch, createdAt: null, csvPath,
+      indexPath: fs.existsSync(idxPath) ? idxPath : null,
+      encrypted: false, entries: null, files: [], readable: true, note: null,
+    };
+
+    // 加密判定只看文件头，不必解密整份
+    const head = safeReadHead(csvPath);
+    entry.encrypted = isEncryptedText(head);
+
+    // 条目数：解密后按映射 CSV 解析
+    try {
+      entry.entries = readMappingCsv(csvPath, passphrase).size;
+    } catch (e) {
+      entry.readable = false;
+      entry.note = entry.encrypted ? '已加密，需要口令' : e.message;
+    }
+
+    // 索引里的时间与源文件列表（加密索引同样需要口令）
+    if (entry.indexPath) {
+      try {
+        const raw = fs.readFileSync(entry.indexPath, 'utf8');
+        const json = isEncryptedText(raw) ? decryptText(raw, passphrase) : raw;
+        const obj = JSON.parse(json);
+        entry.createdAt = obj.createdAt || null;
+        entry.files = Array.isArray(obj.files) ? obj.files : [];
+      } catch {
+        if (!entry.note) entry.note = '索引无法读取（可能已加密，需要口令）';
+      }
+    }
+    out.push(entry);
+  }
+  // 时间新→旧；无时间的排最后
+  out.sort((a, b) => String(b.createdAt ?? b.batch).localeCompare(String(a.createdAt ?? a.batch)));
+  return out;
+}
+
+/**
+ * 清理映射库里的旧批次。
+ *
+ * 为什么默认是「干跑」：映射是还原的唯一钥匙，删掉就再也还原不了那批产物。
+ * 调用方必须显式传入 dryRun:false 才真删——宁可多问一次，不可静默丢数据。
+ *
+ * @param {string} dir 映射库目录或根目录
+ * @param {{olderThanDays?: number, dryRun?: boolean, passphrase?: string|null}} opts
+ * @returns {{removed: string[], kept: string[], freedBytes: number, dryRun: boolean}}
+ */
+export function pruneMappingBatches(dir, opts = {}) {
+  const { olderThanDays = 30, dryRun = true, passphrase = null } = opts;
+  let realDir = dir;
+  const sub = path.join(dir, MAPPING_DIR_NAME);
+  if (fs.existsSync(sub) && fs.statSync(sub).isDirectory()) realDir = sub;
+
+  const cutoff = Date.now() - olderThanDays * 24 * 3600 * 1000;
+  // 必须带口令读：加密批次的 createdAt 在加密的索引里，
+  // 不给口令就永远读不到时间，会被 mtime 兜底成"不超期"，等于无法清理。
+  const batches = listMappingBatches(realDir, passphrase);
+  const removed = [];
+  const kept = [];
+  let freedBytes = 0;
+
+  for (const b of batches) {
+    // 判据优先用索引里的 createdAt；索引读不到时退回文件 mtime，
+    // 两者都拿不到就保守地保留（宁可不删，不可误删）。
+    let ts = b.createdAt ? Date.parse(b.createdAt) : NaN;
+    if (!Number.isFinite(ts)) {
+      try { ts = fs.statSync(b.csvPath).mtimeMs; } catch { ts = NaN; }
+    }
+    const stale = Number.isFinite(ts) && ts < cutoff;
+    if (!stale) { kept.push(b.batch); continue; }
+
+    removed.push(b.batch);
+    const targets = [b.csvPath, b.indexPath].filter(Boolean);
+    for (const p of targets) {
+      try {
+        if (dryRun) {
+          freedBytes += fs.statSync(p).size;
+        } else {
+          freedBytes += fs.statSync(p).size;
+          fs.rmSync(p, { force: true });
+        }
+      } catch { /* 文件已不在：不计入，不报错 */ }
+    }
+  }
+  return { removed, kept, freedBytes, dryRun };
+}
+
+/**
  * 读一个映射 CSV（明文或加密容器均可）。
  *
  * 加密文件未提供口令时抛错而不是返回空 Map——静默返回空会让调用方
