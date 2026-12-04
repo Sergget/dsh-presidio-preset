@@ -50,9 +50,13 @@
     </div>
     <div class="passphrase-box">
       <label for="passphrase-redact">映射库加密口令（可选，留空则明文存储）</label>
-      <input type="password" id="passphrase-redact" autocomplete="off"
-             placeholder="填了就加密封存，还原时必须输入同一口令">
-      <p class="muted small">口令只用于本次运行，不写入磁盘、不记入日志。忘记口令将无法还原。</p>
+      <div class="passphrase-row">
+        <input type="password" id="passphrase-redact" autocomplete="off"
+               placeholder="填了就加密封存，还原时必须输入同一口令">
+        <button id="clear-passphrase-redact" class="link" type="button">清除</button>
+      </div>
+      <p class="muted small">口令只用于本次运行，不写入磁盘、不记入日志。忘记口令将无法还原。
+        输入框不会自动清空，离开工位前请手动清除。</p>
     </div>
     <button id="start-redact" class="primary" disabled>开始脱敏</button>
   </section>
@@ -100,9 +104,13 @@
     <p class="warn">映射文件是还原的钥匙，请单独保管，<strong>不要</strong>和脱敏文件一起发给别人。</p>
     <div class="passphrase-box">
       <label for="passphrase-restore">映射库口令（映射已加密时必填）</label>
-      <input type="password" id="passphrase-restore" autocomplete="off"
-             placeholder="脱敏时设置的口令">
-      <p class="muted small">口令错误会明确报错，不会静默还原失败。</p>
+      <div class="passphrase-row">
+        <input type="password" id="passphrase-restore" autocomplete="off"
+               placeholder="脱敏时设置的口令">
+        <button id="clear-passphrase-restore" class="link" type="button">清除</button>
+      </div>
+      <p class="muted small">口令错误会明确报错，不会静默还原失败。
+        输入框不会自动清空，离开工位前请手动清除。</p>
     </div>
     <button id="start-restore" class="primary" disabled>开始还原</button>
   </section>

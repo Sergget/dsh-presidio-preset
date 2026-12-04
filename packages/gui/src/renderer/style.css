@@ -254,6 +254,15 @@ button.link {
   border: 1px solid #d1d5db;
   border-radius: 6px;
 }
+/* 输入框 + 清除按钮同一行 */
+.passphrase-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.passphrase-row input {
+  flex: 1;
+}
 .passphrase-box .small {
   font-size: 11px;
   margin: 0;

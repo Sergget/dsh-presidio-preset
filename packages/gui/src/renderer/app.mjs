@@ -138,6 +138,14 @@ $('clear-rules-redact').addEventListener('click', () => {
   state.rulesFile = null;
   $('rules-file-redact-path').textContent = '未选择';
 });
+// 口令框不会自动清空（连续处理多批时重输很难用），给用户一个显式的清除入口：
+// 口令留在输入框里，屏幕被旁人看到就等同泄露。
+for (const mode of ['redact', 'restore']) {
+  $(`clear-passphrase-${mode}`)?.addEventListener('click', () => {
+    const box = $(`passphrase-${mode}`);
+    if (box) box.value = '';
+  });
+}
 $('pick-mapping-restore').addEventListener('click', async () => {
   const p = await window.api.chooseMapping();
   if (p) { state.mappingSource = p; $('mapping-source-path').textContent = p; }
@@ -328,6 +336,10 @@ for (const mode of ['redact', 'restore']) {
     // 映射库口令：只随本次任务传给 worker，不写 localStorage、不落日志。
     // 留空即不加密（保持旧行为），还原页留空则由 worker 报「需要口令」。
     // scan 页没有口令输入框（它不写映射，也只需要读），取到 undefined → null。
+    //
+    // 刻意**不**在任务结束后清空输入框：连续处理多批文件时每批都要重输会很难用。
+    // 代价是口令明文留在输入框里，屏幕被旁人看到就等同泄露——界面上已写明
+    // 「口令不写入磁盘」但没写明这一点，所以这里记录取舍，不擅自改变行为。
     const passphrase = ($(`passphrase-${mode}`)?.value ?? '').trim() || null;
     await window.api.startTask(mode, {
       files: state.files[mode],
