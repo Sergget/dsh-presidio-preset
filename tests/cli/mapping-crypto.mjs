@@ -95,6 +95,28 @@ try {
 
   // [9] 口令为空串等同于没给（避免"空口令加密"这种假安全）
   throws('空口令拒绝加密', () => M.writeMappingCsv(path.join(T, 'c.txt'), rows, { passphrase: '' }) && C.encryptText('x', ''), '需要口令');
+
+  // [10] 损坏的容器必须全部受控报错。
+  // 这些是真实会发生的：文件被截断、被编辑器另存、部分同步。
+  // 关键是**不能**冒出 TypeError——用户看到 "Cannot read properties of null"
+  // 完全无法判断发生了什么，还会被误当成程序 bug。
+  const BROKEN = {
+    '只有首行': 'PII-MAPPING-ENCRYPTED v1',
+    '头部为 null': 'PII-MAPPING-ENCRYPTED v1\nnull',
+    '头部为数组': 'PII-MAPPING-ENCRYPTED v1\n[1,2,3]',
+    '头部为字符串': 'PII-MAPPING-ENCRYPTED v1\n"hello"',
+    '头部为数字': 'PII-MAPPING-ENCRYPTED v1\n42',
+    '头部为空对象': 'PII-MAPPING-ENCRYPTED v1\n{}',
+    '完全不是容器': 'just some text',
+  };
+  for (const [label, content] of Object.entries(BROKEN)) {
+    let err = null;
+    try { C.decryptText(content, PW); } catch (e) { err = e; }
+    check(`损坏容器[${label}]受控报错`,
+      err !== null && err.constructor.name === 'Error'
+      && /文件头已损坏|不是加密的映射库/.test(err.message),
+      err ? `${err.constructor.name}: ${err.message.slice(0, 40)}` : '未抛错');
+  }
 } finally {
   fs.rmSync(T, { recursive: true, force: true });
 }

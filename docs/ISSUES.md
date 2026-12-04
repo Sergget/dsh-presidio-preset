@@ -536,7 +536,7 @@ PII_MAPPING_PASSPHRASE='pw'    node packages/cli/src/index.mjs restore "$T/t-red
 PII_MAPPING_PASSPHRASE='wrong' node packages/cli/src/index.mjs restore "$T/t-redacted/t.txt"
 ```
 
-- `tests/cli/mapping-crypto.mjs` 19 项全过（盘上无原文、口令错/缺口令、篡改检测、索引加密、定位不受影响）
+- `tests/cli/mapping-crypto.mjs` 26 项全过（盘上无原文、口令错/缺口令、篡改检测、索引加密、定位不受影响）
 - `tests/gui/worker.mjs` 加密段 8 项全过（含错误口令必须失败）
 
 ### 已知边界

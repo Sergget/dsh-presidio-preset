@@ -50,7 +50,7 @@ node tests/perf.mjs                         # PERF 4 passed：防 O(n²) 回归
 # 1.3 CLI 与 GUI
 node tests/cli/integration.mjs              # 56 项：往返、批量、三种输出模式、退出码
 node tests/cli/mapping-workflow.mjs         # 39 项：大模型改名换目录→还原、跨批次重号、覆盖写回
-node tests/cli/mapping-crypto.mjs           # 19 项：映射库加密（口令错/缺口令/篡改检测/索引加密）
+node tests/cli/mapping-crypto.mjs           # 26 项：映射库加密（口令错/缺口令/篡改检测/索引加密/损坏容器）
 node tests/cli/placeholder-precheck.mjs     # 17 项：被模型改坏的占位符只报候选、不自动替换
 node tests/cli/mapping-batches.mjs          # 22 项：批次清单与清理（默认干跑）
 node tests/cli/cli-passphrase-args.mjs      # 21 项：口令/--encrypt 参数校验（防静默降级成明文）

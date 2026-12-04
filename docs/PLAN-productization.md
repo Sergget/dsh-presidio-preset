@@ -490,7 +490,7 @@ Electron 下用 `worker_threads` 跑批量任务，主进程只做 UI。进度�
 | 路径鲁棒性 | 中文/空格/深层/特殊字符/长文件名 | `tests/doc/paths.mjs` | ✅ 45 项 |
 | 真实语料 | testdata_v2 的 42 份真实 Office 文档 | `tests/doc/real-corpus.mjs` | ✅（缺素材时 SKIP 并说明） |
 | CLI 集成 | 往返、批量、退出码、缺映射 | `tests/cli/integration.mjs` | ✅ 56 项 |
-| 映射加密 | 盘上无原文、口令错/缺口令、篡改检测、索引加密、定位不受影响 | `tests/cli/mapping-crypto.mjs` | ✅ 19 项 |
+| 映射加密 | 盘上无原文、口令错/缺口令、篡改检测、索引加密、定位不受影响、损坏容器受控报错 | `tests/cli/mapping-crypto.mjs` | ✅ 26 项 |
 | 占位符预检 | 改坏的占位符只报候选、合规零误报、不自动替换 | `tests/cli/placeholder-precheck.mjs` | ✅ 17 项 |
 | 批次管理 | list 列批次、prune 默认干跑、加密批次需口令、无索引退回 mtime | `tests/cli/mapping-batches.mjs` | ✅ 22 项 |
 | 文档属性 | docProps 脱敏 + 时间戳不被破坏 | `tests/doc/docprops.mjs` | ✅ 7 项 |

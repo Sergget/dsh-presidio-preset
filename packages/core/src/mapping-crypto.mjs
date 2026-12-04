@@ -89,6 +89,13 @@ export function decryptText(text, passphrase) {
   } catch {
     throw new Error('加密映射库的文件头已损坏');
   }
+  // JSON 合法但不合形状的情况：null / 数组 / 数字 / 字符串（如文件被截断成
+  // `PII-MAPPING-ENCRYPTED v1\nnull`）。这些都要当成"文件头已损坏"报，
+  // 不能让 TypeError 冒到调用方——那会显示成 "Cannot read properties of null"，
+  // 用户完全无法据此判断发生了什么。
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+    throw new Error('加密映射库的文件头已损坏');
+  }
   const salt = Buffer.from(meta.salt || '', 'base64');
   const iv = Buffer.from(meta.iv || '', 'base64');
   const tag = Buffer.from(meta.tag || '', 'base64');
