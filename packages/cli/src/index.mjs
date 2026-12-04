@@ -469,16 +469,39 @@ async function main() {
     process.stderr.write('错误: scan 只检测不写盘，不能与 --overwrite 同用\n');
     return EXIT.USAGE;
   }
+  // --encrypt 只对 redact 有意义（scan 不写映射；restore 只读映射）。
+  // 静默忽略会让用户以为这条命令也受加密保护，宁可报错。
+  if (opts.encrypt && cmd !== 'redact') {
+    process.stderr.write(
+      `错误: --encrypt 只能与 redact 同用（当前命令: ${cmd}）。\n`
+      + `      ${cmd === 'scan' ? 'scan 不产生映射库，无需加密。' : 'restore 只读取映射，加密与否由脱敏那一步决定。'}\n`,
+    );
+    return EXIT.USAGE;
+  }
 
   const engine = makeEngine(opts);
   const sid = engine.registry.createSession();
 
-  // 口令只在需要时求值：redact 且 --encrypt、restore 且映射已加密。
-  // 加密封装只作用于映射库，不影响输入文件本身的读写。
+  // 口令求值。
+  //
+  // 关键约束：**只要用户显式给了口令来源（--passphrase-file），就必须校验它**，
+  // 哪怕这条命令根本不需要口令。否则 `redact --passphrase-file 写错路径`
+  // （忘了加 --encrypt）会静默写成明文——用户以为自己加密了，实际没有。
+  // 「以为加密了、实际没有」是最糟的失败模式，必须报错而不是静默降级。
   let passphrase = null;
+  const wantsEncrypt = cmd === 'redact' && opts.encrypt;
   try {
-    if (cmd === 'redact' && opts.encrypt) passphrase = readPassphrase(opts, true);
-    else if (cmd === 'restore') passphrase = readPassphrase(opts, false);
+    if (wantsEncrypt || cmd === 'restore') {
+      passphrase = readPassphrase(opts, wantsEncrypt);
+    } else if (opts.passphraseFile) {
+      // 不需要口令，但用户给了文件：验一下，同时在 stderr 说明它不会被用到，
+      // 避免用户误以为 scan/plain-redact 也加密了。
+      readPassphrase(opts, false);
+      process.stderr.write(
+        '提示: 本次命令不产生映射库（或未加 --encrypt），口令不会被使用。\n'
+        + '      要加密映射库请对 redact 加 --encrypt。\n',
+      );
+    }
   } catch (e) {
     process.stderr.write(`错误: ${e.message}\n`);
     return EXIT.USAGE;

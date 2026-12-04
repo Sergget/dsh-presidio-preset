@@ -23,7 +23,7 @@
 
 ## 1. 发布前检查
 
-一条命令跑全部（30 套，29 个测试文件 + 1 个副本一致性检查）：
+一条命令跑全部（32 套，31 个测试文件 + 1 个副本一致性检查）：
 
 ```powershell
 npm test
@@ -53,6 +53,7 @@ node tests/cli/mapping-workflow.mjs         # 39 项：大模型改名换目录�
 node tests/cli/mapping-crypto.mjs           # 19 项：映射库加密（口令错/缺口令/篡改检测/索引加密）
 node tests/cli/placeholder-precheck.mjs     # 17 项：被模型改坏的占位符只报候选、不自动替换
 node tests/cli/mapping-batches.mjs          # 22 项：批次清单与清理（默认干跑）
+node tests/cli/cli-passphrase-args.mjs      # 21 项：口令/--encrypt 参数校验（防静默降级成明文）
 node tests/gui/worker.mjs                   # 67 项：GUI 业务逻辑（含目录输入、加密、预检）
 
 # 1.4 插件层与引擎内其余测试

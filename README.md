@@ -209,7 +209,7 @@ npx electron packages/gui
 在 DSH 会话中，PII 防护插件装好后无需任何命令——工具结果自动脱敏。回归测试：
 
 ```bash
-npm test    # 30 套：引擎等价 / 归一化 / 文档层 / CLI / GUI / 插件 / 副本一致性
+npm test    # 32 套：引擎等价 / 归一化 / 文档层 / CLI / GUI / 插件 / 副本一致性
 ```
 
 单跑某套：

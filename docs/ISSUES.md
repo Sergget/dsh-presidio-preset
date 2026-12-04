@@ -51,7 +51,7 @@
 - 独立两字名：`张三`、`李四`、`王五`、`赵六`、`陈七`、`冯一` 全部命中（原 ❌ 清单全转 ✅）
 - 名单/引导词场景：`名单：张三、李四`、`员工张三、…`、`参会人员:张三`、
   `联系人 张三`、`员工 张三 提交` 全部命中
-- 全量回归：29 个 mjs 测试脚本，`npm test` 退出码 0
+- 全量回归：32 个 mjs 测试脚本，`npm test` 退出码 0
 - 过时测试期望同步：`tests/gui/worker.mjs` [逐文件还原计数] 段——夹具
   `孙八 13400134000` 的人名（第二字是数字字）现被正确识别，每文件还原数
   1→2、汇总 2→4（旧期望是漏检时代的值，非行为回归）
@@ -176,7 +176,7 @@ node tests/node/engine-equivalence.mjs   # golden 57/57
 
 - 固化回归：`tests/doc/docprops.mjs` 7/7 PASS（含「时间戳字段不被破坏」断言）
 - P0 富文本回归：`tests/doc/rich-si.mjs` 6/6 PASS
-- 全量 doc 套件 PASS；`npm test` 全绿（29 个 mjs 脚本，退出码 0）
+- 全量 doc 套件 PASS；`npm test` 全绿（32 个 mjs 脚本，退出码 0）
 
 ### 现象
 
@@ -278,7 +278,7 @@ redact() 收集 skipped_generic 计数、剔除 skip 项不参与替换，返回
 
 - 新增 `tests/node/generic-skip.mjs` 7 项全过（skip 词不替换且入清单、非通用词照常替换、空对象 API 稳定）。
 
-- golden 57/57 保持；`npm test` 全绿（29 个 mjs 脚本，退出码 0）。
+- golden 57/57 保持；`npm test` 全绿（32 个 mjs 脚本，退出码 0）。
 
 - CLI 端到端：scan / redact 均输出 skip 清单。
 
