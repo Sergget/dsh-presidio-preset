@@ -2,7 +2,7 @@
   "name": "presidio-pii",
   "version": "0.2.0",
   "description": "Local reversible PII redaction for DeepSeek Harness. The active implementation is the unified bundle plugins/dsh-presidio-pii/ (node_pii engine + guard + settings UI); entity_types and config below are read by node_pii/hooks.mjs and are still live.",
-  "_hooks_notice": "Python hook contract (entrypoint/hooks) was removed together with presidio_pii/ in the Node engine migration. DSH 0.2.x does not mount Python hooks; the Cordis bundle under plugins/dsh-presidio-pii/ provides the same behavior.",
+  "_hooks_notice": "Python hook contract (entrypoint/hooks) was removed together with presidio_pii/ in the Node engine migration. DSH 0.3.x does not mount Python hooks; the Cordis bundle under plugins/dsh-presidio-pii/ provides the same behavior.",
   "config": {
     "db_path": ".pii_presidio_store/sessions.db",
     "session_scope": "conversation",

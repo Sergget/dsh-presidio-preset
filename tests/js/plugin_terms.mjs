@@ -84,9 +84,11 @@ function makeRes() {
   };
 }
 
-async function call(route, method, headers, body, remoteAddress) {
+const OWNER_PEER = { principal: { kind: 'owner' } };
+
+async function call(route, method, headers, body, remoteAddress, peer = OWNER_PEER) {
   const res = makeRes();
-  await route.handler(makeReq(method, headers, body, remoteAddress), res);
+  await route.handler(makeReq(method, headers, body, remoteAddress), res, peer);
   return res;
 }
 
@@ -121,6 +123,8 @@ try {
 
   check('host half exports a name', typeof HOST_NAME === 'string' && HOST_NAME.length > 0, String(HOST_NAME));
   check('six exact routes registered', routes.size === 6, `routes=${routes.size}`);
+  check('all routes require authentication', [...routes.values()].every((r) => r.auth === 'required'),
+    [...routes.values()].map((r) => `${r.path}:${r.auth}`).join(','));
 
   const listRoute = routes.get('exact:/api/dsh-pii-guard/terms');
   const saveRoute = routes.get('exact:/api/dsh-pii-guard/terms/save');
@@ -143,6 +147,16 @@ try {
   const emptyList = await call(listRoute, 'GET', loopbackHeaders);
   check('list returns 200', emptyList.statusCode === 200, String(emptyList.statusCode));
   check('list reports empty terms', Array.isArray(emptyList.json()?.terms) && emptyList.json().terms.length === 0);
+
+  // --- 0.3.0 peer scope: only the owner principal may touch PII rules/settings
+  const nonOwner = await call(listRoute, 'GET', loopbackHeaders, undefined, undefined,
+    { principal: { kind: 'guest' } });
+  check('non-owner peer rejected', nonOwner.statusCode === 403, String(nonOwner.statusCode));
+  check('non-owner rejection mentions owner access',
+    typeof nonOwner.json()?.error === 'string' && nonOwner.json().error.includes('owner access'),
+    JSON.stringify(nonOwner.json()));
+  const noPeer = await call(listRoute, 'GET', loopbackHeaders, undefined, undefined, null);
+  check('missing peer rejected', noPeer.statusCode === 403, String(noPeer.statusCode));
 
   // --- gate order: wrong method
   const wrongMethod = await call(listRoute, 'POST', loopbackHeaders, '{}');

@@ -5,7 +5,7 @@
 ## 1. 安装与自检 — `install.ps1` / `verify_install.ps1`
 
 ```powershell
-# 安装（校验 Node ≥22.5 + 统一插件包完整性，引导 bundle 安装）
+# 安装（校验 Node ^24.22.3 || >=26.13.1 + 统一插件包完整性，引导 bundle 安装）
 pwsh -NoProfile -File tools/install.ps1 -Repo . -DshHome $env:DSH_HOME
 pwsh -NoProfile -File tools/install.ps1 -Repo . -DshHome $env:DSH_HOME -DryRun
 

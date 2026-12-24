@@ -25,6 +25,9 @@ function check(label, cond, detail) {
 const pkg = JSON.parse(readFileSync(join(BUNDLE_DIR, 'package.json'), 'utf8'));
 check('bundle name is dsh-presidio-pii', pkg.name === 'dsh-presidio-pii', pkg.name);
 check('bundle patch points to ./cordis.patch.yml', pkg.dsh?.bundle?.patch === './cordis.patch.yml');
+check('top-level engines.dsh targets 0.3.0', pkg.engines?.dsh === '^0.3.0-rc.5', String(pkg.engines?.dsh));
+check('top-level engines.node matches DSH 0.3.0', pkg.engines?.node === '^24.22.3 || >=26.13.1', String(pkg.engines?.node));
+check('legacy nested dsh.engines removed', pkg.dsh?.engines === undefined);
 const requiredExports = ['.', './terms', './guard', './fs', './client', './icon', './locale/*.json', './package.json'];
 for (const key of requiredExports) {
   check(`export ${key} declared`, Boolean(pkg.exports?.[key]));
@@ -95,7 +98,17 @@ try {
   const fsMod = await import(pathToFileURL(join(BUNDLE_DIR, 'lib', 'fs.mjs')).href);
   fsMod.resetEngine();
   const tools = new Map();
+  const wdCalls = [];
   const mockFsCtx = {
+    get(name) {
+      if (name !== 'workingDirectory') return undefined;
+      return {
+        async ensure(agent) {
+          wdCalls.push(agent);
+          return workDir;
+        },
+      };
+    },
     tools: {
       register(def) {
         tools.set(def.name, def);
@@ -112,6 +125,17 @@ try {
   const rd = await tools.get('read_redacted').execute({ path: sample }, { cwd: workDir });
   check('read_redacted redacts phone without undefined sid', rd.text.includes('⟦PII:PHONE_NUMBER:') && !rd.text.includes('13800138000'), rd.text);
   check('read_redacted masks directory path', rd.displayPath === 'note.txt', rd.displayPath);
+
+  const agentObj = { id: 'agent-1' };
+  const rdRel = await tools.get('read_redacted').execute({ path: 'note.txt' }, { agent: agentObj });
+  check('read_redacted resolves relative path via workingDirectory.ensure',
+    rdRel.text.includes('⟦PII:PHONE_NUMBER:') && wdCalls.length === 1 && wdCalls[0] === agentObj,
+    JSON.stringify({ text: rdRel.text, wdCalls }));
+  check('read-only fs tools marked concurrency-safe',
+    tools.get('read_redacted').isConcurrencySafe?.() === true
+    && tools.get('restore').isConcurrencySafe?.() === true
+    && tools.get('ls').isConcurrencySafe?.() === true
+    && tools.get('write_raw').isConcurrencySafe === undefined);
 
   const rs = await tools.get('restore').execute({ text: rd.text }, { cwd: workDir });
   check('restore recovers original phone from same session db', rs.text.includes('13800138000'), rs.text);

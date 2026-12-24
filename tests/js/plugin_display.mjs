@@ -163,6 +163,30 @@ const PH = (n) => `\u27E6PII:PERSON:${String(n).padStart(4, "0")}\u27E7`;
   check("缓存命中不重复 IPC", after - before <= 1, `before=${before} after=${after}`);
 }
 
+// 0.3.0 block-end: 客户端会用 chunk.block 整体替换已流式渲染的块，
+// 因此 block-end 文本块也必须还原占位符，否则已还原的文本会被原文覆盖。
+{
+  const agentBlock = { session: { id: "s-block-end" } };
+  const raw = `联系人 ${PH(1)} 结束`;
+  const f1 = chunk(raw, 0);
+  stream({ agent: agentBlock, frame: f1 });
+  await new Promise((r) => setTimeout(r, 50));
+  const fEnd = {
+    type: "chunk",
+    attemptId: "a1",
+    revision: 1,
+    index: 1,
+    time: 0,
+    chunk: { type: "block-end", index: 0, block: { type: "text", text: raw } },
+  };
+  stream({ agent: agentBlock, frame: fEnd });
+  check("block-end 文本块占位符还原",
+    fEnd.chunk.block.text === "联系人 持久化姓名 结束", fEnd.chunk.block.text);
+  const f2 = chunk("后续文本", 2);
+  stream({ agent: agentBlock, frame: f2 });
+  check("block-end 清扣尾后后续文本干净", f2.chunk.text === "后续文本", f2.chunk.text);
+}
+
 // S3 回归：config.repo 必须覆盖 env PII_GUARD_REPO（与 terms 的 resolveRepo 对齐）。
 // 重新加载一份插件模块（独立实例），只传 config.repo 指向第二个临时仓库，
 // env 仍指向 repoTmp；若 guard 仍只认 env，就会读错文件、off 模式不生效。

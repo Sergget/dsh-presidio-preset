@@ -111,8 +111,8 @@ function hasSameOriginProof(req) {
   return hasSessionCookie(req);
 }
 
-/** Loopback + method + same-origin proof, in that order. */
-function guard(req, res, method) {
+/** Loopback + owner peer + method + same-origin proof, in that order. */
+function guard(req, res, method, peer) {
   const headers = req?.headers ?? {};
   if (typeof headers.host !== 'string' || headers.host.length === 0) {
     writeJson(res, 400, { error: 'missing host header' });
@@ -120,6 +120,10 @@ function guard(req, res, method) {
   }
   if (!isLoopbackRequest(req)) {
     writeJson(res, 403, { error: 'forbidden: loopback-only' });
+    return false;
+  }
+  if (peer?.principal?.kind !== 'owner') {
+    writeJson(res, 403, { error: 'forbidden: owner access required' });
     return false;
   }
   const actual = String(req?.method ?? '').toUpperCase();
@@ -433,8 +437,8 @@ function warnIfPathDrift(termsFile, presetFile, dataDir, repo) {
   }
 }
 
-function handleList(req, res, termsFile, config) {
-  if (!guard(req, res, 'GET')) return;
+function handleList(req, res, termsFile, config, peer) {
+  if (!guard(req, res, 'GET', peer)) return;
   let terms = [];
   try {
     terms = readTerms(termsFile);
@@ -450,8 +454,8 @@ function handleList(req, res, termsFile, config) {
   });
 }
 
-async function handleSave(req, res, termsFile, config) {
-  if (!guard(req, res, 'POST')) return;
+async function handleSave(req, res, termsFile, config, peer) {
+  if (!guard(req, res, 'POST', peer)) return;
   let terms;
   try {
     const raw = await readBody(req);
@@ -473,8 +477,8 @@ async function handleSave(req, res, termsFile, config) {
   }
 }
 
-async function handleSettingsGet(req, res, settingsFile) {
-  if (!guard(req, res, 'GET')) return;
+async function handleSettingsGet(req, res, settingsFile, peer) {
+  if (!guard(req, res, 'GET', peer)) return;
   try {
     writeJson(res, 200, { ok: true, settings: readSettings(settingsFile), file: settingsFile });
   } catch (error) {
@@ -482,8 +486,8 @@ async function handleSettingsGet(req, res, settingsFile) {
   }
 }
 
-async function handleSettingsSave(req, res, settingsFile) {
-  if (!guard(req, res, 'POST')) return;
+async function handleSettingsSave(req, res, settingsFile, peer) {
+  if (!guard(req, res, 'POST', peer)) return;
   let patch;
   try {
     const raw = await readBody(req);
@@ -502,8 +506,8 @@ async function handleSettingsSave(req, res, settingsFile) {
   }
 }
 
-function handlePresetGet(req, res, presetFile) {
-  if (!guard(req, res, 'GET')) return;
+function handlePresetGet(req, res, presetFile, peer) {
+  if (!guard(req, res, 'GET', peer)) return;
   try {
     writeJson(res, 200, { ok: true, preset: readPreset(presetFile) });
   } catch (error) {
@@ -511,8 +515,8 @@ function handlePresetGet(req, res, presetFile) {
   }
 }
 
-async function handlePresetSave(req, res, presetFile) {
-  if (!guard(req, res, 'POST')) return;
+async function handlePresetSave(req, res, presetFile, peer) {
+  if (!guard(req, res, 'POST', peer)) return;
   let patch;
   try {
     const raw = await readBody(req);
@@ -566,33 +570,39 @@ export function apply(ctx, rawConfig) {
       const disposers = [
         server.register({
           kind: 'exact',
+          auth: 'required',
           path: API_LIST,
-          handler: (req, res) => handleList(req, res, config.termsFile, config),
+          handler: (req, res, peer) => handleList(req, res, config.termsFile, config, peer),
         }),
         server.register({
           kind: 'exact',
+          auth: 'required',
           path: API_SAVE,
-          handler: (req, res) => handleSave(req, res, config.termsFile, config),
+          handler: (req, res, peer) => handleSave(req, res, config.termsFile, config, peer),
         }),
         server.register({
           kind: 'exact',
+          auth: 'required',
           path: API_SETTINGS,
-          handler: (req, res) => handleSettingsGet(req, res, config.settingsFile),
+          handler: (req, res, peer) => handleSettingsGet(req, res, config.settingsFile, peer),
         }),
         server.register({
           kind: 'exact',
+          auth: 'required',
           path: API_SETTINGS_SAVE,
-          handler: (req, res) => handleSettingsSave(req, res, config.settingsFile),
+          handler: (req, res, peer) => handleSettingsSave(req, res, config.settingsFile, peer),
         }),
         server.register({
           kind: 'exact',
+          auth: 'required',
           path: API_PRESET,
-          handler: (req, res) => handlePresetGet(req, res, config.presetFile),
+          handler: (req, res, peer) => handlePresetGet(req, res, config.presetFile, peer),
         }),
         server.register({
           kind: 'exact',
+          auth: 'required',
           path: API_PRESET_SAVE,
-          handler: (req, res) => handlePresetSave(req, res, config.presetFile),
+          handler: (req, res, peer) => handlePresetSave(req, res, config.presetFile, peer),
         }),
       ];
       return () => {

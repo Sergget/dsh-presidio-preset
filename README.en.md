@@ -4,16 +4,17 @@
 
 A local, lightweight, reversible PII (Personally Identifiable Information) de-identification and restoration middleware designed for DeepSeek Harness (DSH). Inspired by Microsoft Presidio's modular architecture, this tool runs entirely offline on CPU with zero heavy ML dependencies (no spaCy/PyTorch, and no Python at all), using optimized regular expressions, checksum validations, and dictionary lookups.
 
-The whole runtime is dependency-free ESM: eight engine modules plus wordlists and rule libraries under `packages/core/` (`@dsh-pii/core`), and the unified `plugins/dsh-presidio-pii/` bundle. All it needs is Node ≥22.5 (for the built-in `node:sqlite`) and DSH itself.
+The whole runtime is dependency-free ESM: eight engine modules plus wordlists and rule libraries under `packages/core/` (`@dsh-pii/core`), and the unified `plugins/dsh-presidio-pii/` bundle. Core and CLI need only Node ≥22.5 (for the built-in `node:sqlite`); the DSH 0.3.0 plugin requires Node `^24.22.3 || >=26.13.1` (matching the DSH runtime).
 
 ## Features
 
 - **Multi-Entity Recognition**: Identifies Chinese names, ID cards (18-digit with checksum and legacy 15-digit), mobile and landline numbers, emails, unified social credit codes, bank cards (Luhn-checked; failing checksums are kept at lower confidence rather than dropped), passports, license plates, IP/MAC addresses, province/city/county-level administrative regions (`LOCATION`), organizations (`ORGANIZATION`), and job titles (`JOB_TITLE`). A roster-specific pass covers explicit name-list chains (rare surnames, compound surnames, three-character names containing function characters, and `(26)`-style student-number suffixes) without relaxing the general-name filters.
-- **Guard Re-renders Tool Values**: for tools with `presentationMeta` (e.g. the current `read` card), the DSH post-execute guard replaces the canonical `value` so `render()` and `presentationMeta()` are recomputed from redacted data. The model context, session-log `meta`, and GUI card all receive placeholders rather than raw lines.
+- **Guard Re-renders Tool Values**: for tools with `presentationMeta` (e.g. the current `read` card), the DSH post-execute guard replaces the canonical `value` so `render()` and `presentationMeta()` are recomputed from redacted data. The model context, session-log `meta`, and GUI card all receive placeholders rather than raw lines. Under DSH 0.3.0 the guard also detects tools via `exec.definition.output.presentationMeta`.
+- **DSH 0.3.0 Runtime Alignment**: the manifest declares top-level `engines.dsh: ^0.3.0-rc.5`; safe FS tools resolve the session working directory via `workingDirectory.ensure(agent, signal)`; the write-side shadow resolves tools through `ctx.tools.get(name, agent)`; settings API routes set `auth: 'required'` and require the owner peer; the assistant-stream hook restores placeholders on `block-end` text blocks and handles block boundaries per the 0.3.0 protocol.
 - **Four-Tool Safe File Surface**: the shell/direct-read surface is narrowed to four tools — `read_redacted` (the only read entry point, returns placeholders), `write_raw` (writes plaintext only, refuses text containing placeholders), `restore` (read-only display), and `ls` (file names only).
 - **Custom Rules**: extend recognition with JSON regex templates — `PII_DSH_CUSTOM_RULES`, or `config.custom_rules_path` in the DSH preset. See [Custom Rules](#custom-rules).
-- **Blocklist Settings Page**: `plugins/dsh-presidio-pii` adds a single "PII Protection" menu to DSH settings, where the blocklist and guard config are managed in separate areas of the same page. In the blocklist area, type a term or phrase, save, and it takes effect **within one second** — no restart. Terms are written to `user_terms_rules.json` in the data directory (`entity_type` `USER_TERM`, matched literally) and wired into the engine through `config.custom_rules_path`. The endpoint only accepts same-origin loopback requests (loopback + `Sec-Fetch-Site`/Origin proof), up to 500 terms of 200 characters each.
-- **PII Guard Settings**: the same "PII Protection" menu also provides four P0/P1 controls — display restore mode (`full`/`mask`/`off`), fail-open on service errors (troubleshooting only), a shell guard master switch, and a shell command allowlist (RegExp, validated before save). Values are stored in `guard-settings.json` (gitignored, no PII) and take effect on the **next tool call** — no restart; a missing key falls back to the process-start environment value. The save endpoint requires a loopback same-origin request with a valid session cookie, and rejects invalid regexes or display modes.
+- **Blocklist Settings Page**: `plugins/dsh-presidio-pii` adds a single "PII Protection" menu to DSH settings, where the blocklist and guard config are managed in separate areas of the same page. In the blocklist area, type a term or phrase, save, and it takes effect **within one second** — no restart. Terms are written to `user_terms_rules.json` in the data directory (`entity_type` `USER_TERM`, matched literally) and wired into the engine through `config.custom_rules_path`. The endpoint only accepts same-origin loopback requests (loopback + `Sec-Fetch-Site`/Origin proof) and, under 0.3.0, requires an authenticated owner peer, up to 500 terms of 200 characters each.
+- **PII Guard Settings**: the same "PII Protection" menu also provides four P0/P1 controls — display restore mode (`full`/`mask`/`off`), fail-open on service errors (troubleshooting only), a shell guard master switch, and a shell command allowlist (RegExp, validated before save). Values are stored in `guard-settings.json` (gitignored, no PII) and take effect on the **next tool call** — no restart; a missing key falls back to the process-start environment value. The save endpoint requires a loopback same-origin request, a valid session cookie, and an owner peer, and rejects invalid regexes or display modes.
 - **Variant Tolerant**: full-width digits and letters, separators inside numbers (`138 0013 8000`), line-broken IDs and names with inner spaces are normalized before matching, so non-standard formatting is still redacted — and restoration still maps back to the original text.
 - **Boundary-Aware Filtering**: every match must sit on a word boundary, so mid-word fragments are rejected (`容要求` out of `内容要求`, `所有部` out of `所有部门`, `书馆` out of `图书馆`).
 - **Reversible Anonymization**: Replaces sensitive data with collision-resistant Unicode placeholders (e.g., `⟦PII:ID_NUMBER:0001⟧`).
@@ -30,10 +31,10 @@ The whole runtime is dependency-free ESM: eight engine modules plus wordlists an
 
 > **Secure default (fail-closed)**: when the redaction engine fails, the guard plugin **blocks the affected tool call by default** rather than passing raw text through — temporarily unavailable is preferable to leaking PII. The settings page's "Fail open (troubleshooting only)" switch lets raw text through on errors; it **significantly weakens protection** and should be turned off as soon as troubleshooting ends.
 
-**Runtime requirement**: **Node ≥22.5** (built-in `node:sqlite`). Check before installing:
+**Runtime requirement**: core and CLI need **Node ≥22.5** (built-in `node:sqlite`); the plugin for DSH 0.3.0 requires **Node `^24.22.3 || >=26.13.1`** (matching the DSH runtime). Check before installing:
 
 ```powershell
-node --version   # must be >= v22.5
+node --version   # DSH 0.3.0 requires ^24.22.3 or >=26.13.1
 ```
 
 ### One-shot install (recommended)
@@ -273,13 +274,13 @@ for the complete field reference and the agent rule-authoring workflow.
 - **`docs/NER_ENGINE_PLAN.md`**: recognizer upgrade research (ONNX + Chinese BERT/CLUENER), not implemented.
 - **`docs/RESEARCH-pii-protection.md`**: research overview (not implemented) — rule-library recognition layer × minimal tool surface.
 - **`docs/SECURITY-NOTES.md`**: security boundaries and known risks. Required reading before deployment.
-- **`.agent-presets/presidio-pii/`**: DeepSeek Harness (DSH) agent preset integration, in two forms:
-  - **`bundle/cordis.patch.yml` (authoritative)**: the preset patch dsh 0.2.x actually loads;
+- **`.agent-presets/presidio-pii/`**: legacy historical directory for the DeepSeek Harness (DSH) agent preset:
+  - `plugins/dsh-presidio-pii/cordis.patch.yml` (authoritative): the preset patch DSH 0.3.0 actually loads;
     plugin list, tool switches, and persona prefix all live here. **Change only this file**
     to alter preset behavior.
-  - `agent.cordis.yml` + `preset.yml` + `skills/presidio-pii/SKILL.md`: **legacy form**, kept
-    for historical reference and older harnesses. dsh 0.2.x does not read `agent.cordis.yml`.
-    **Do not treat it as a config source** — edits there have no effect, a known maintenance trap.
+  - `bundle/cordis.patch.yml`, `agent.cordis.yml`, `preset.yml`, and `skills/presidio-pii/SKILL.md` here are kept
+    for historical reference and older harnesses. DSH 0.3.0 does not read `agent.cordis.yml`.
+    **Do not treat them as a config source** — edits there have no effect, a known maintenance trap.
   - `preset.json`: the live config source in the data directory. `entity_types`,
     `config.whitelist_path`, and `config.custom_rules_path` are read by `packages/core/src/hooks.mjs`,
     and the settings page writes it.

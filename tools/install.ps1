@@ -7,7 +7,7 @@
 #   所有能力已合并为单一自包含 DSH Bundle：`plugins/dsh-presidio-pii/`。
 #   不再需要替换 __REPO__/__DSH_HOME__ 占位符，也不再向 $DSH_HOME/plugins/ 手动复制散装文件。
 #   本脚本负责：
-#     1. 校验 Node ≥22.5 与统一插件包完整性（node_pii/、assets/、rule_libraries/、defaults/、skills/）。
+#     1. 校验 Node ^24.22.3 || >=26.13.1（DSH 0.3.0 要求）与统一插件包完整性（node_pii/、assets/、rule_libraries/、defaults/、skills/）。
 #     2. 检测并提示（可选清理）$DSH_HOME 中遗留的散装目录（plugins/dsh-pii-guard*）或重复内联 preset-presidio-pii。
 #     3. 输出（或引导）通过 DSH 官方 bundle 机制（plugin_manager install_bundle）安装该单插件。
 #
@@ -50,16 +50,21 @@ Log "DryRun    = $($DryRun.IsPresent)"
 
 # --- 2. Node 运行时与统一包完整性校验 ---------------------------------------
 $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-if (-not $nodeCmd) { Fail 'PATH 中未找到 node（需要 Node ≥22.5）。' }
+if (-not $nodeCmd) { Fail 'PATH 中未找到 node（DSH 0.3.0 需要 Node ^24.22.3 || >=26.13.1）。' }
 $verText = "$( & node --version 2>&1 )"
-$verMatch = [regex]::Match($verText, 'v?(\d+)\.(\d+)')
+$verMatch = [regex]::Match($verText, 'v?(\d+)\.(\d+)\.(\d+)')
 if (-not $verMatch.Success) { Fail "无法解析 Node 版本: '$verText'。" }
 $nodeMajor = [int]$verMatch.Groups[1].Value
 $nodeMinor = [int]$verMatch.Groups[2].Value
-if ($nodeMajor -lt 22 -or ($nodeMajor -eq 22 -and $nodeMinor -lt 5)) {
-    Fail "Node 版本 $nodeMajor.$nodeMinor 过低（需 ≥22.5 以使用 node:sqlite）。"
+$nodePatch = [int]$verMatch.Groups[3].Value
+$nodeVersion = [version]"$nodeMajor.$nodeMinor.$nodePatch"
+$minNode24 = [version]'24.22.3'
+$minNode26 = [version]'26.13.1'
+$nodeSupported = (($nodeVersion.Major -eq 24) -and ($nodeVersion -ge $minNode24)) -or ($nodeVersion -ge $minNode26)
+if (-not $nodeSupported) {
+    Fail "Node 版本 $nodeVersion 不受支持（DSH 0.3.0 需要 ^24.22.3 || >=26.13.1）。"
 }
-Log "Node 版本 $nodeMajor.$nodeMinor —— PASS"
+Log "Node 版本 $nodeVersion —— PASS"
 
 $required = @(
     'package.json',

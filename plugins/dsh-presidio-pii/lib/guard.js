@@ -359,6 +359,14 @@ function splitDisplayable(acc) {
   return { shown, hold };
 }
 
+function restoreComplete(text) {
+  text.replace(PH_FULL, (ph) => {
+    if (!phMap.has(ph)) scheduleRestore(ph);
+    return ph;
+  });
+  return text.replace(PH_FULL, (ph) => phMap.get(ph) ?? ph);
+}
+
 const pendingRestores = new Set();
 let restoreImpl = restoreText;
 function scheduleRestore(ph) {
@@ -522,8 +530,9 @@ export async function apply(ctx, options = {}) {
           }
           content.push({ ...block, text: msg.redacted + (truncated ? TRUNC_MARK : "") });
         }
+        const outputHasPresentationMeta = typeof exec?.definition?.output?.presentationMeta === "function";
         if (pairs.length > 0
-            && result?.meta !== undefined
+            && (result?.meta !== undefined || outputHasPresentationMeta)
             && result?.value !== undefined
             && !result?.isError
             && !SHELL_GUARDED.has(exec.name)
@@ -583,7 +592,13 @@ export async function apply(ctx, options = {}) {
     if (!actx || typeof actx.tools?.register !== "function") return;
     const disposers = [];
     for (const toolName of WRITE_TOOLS) {
-      const original = ctx.tools?.get?.(toolName);
+      let original;
+      try {
+        original = ctx.tools?.get?.(toolName, agent);
+      } catch (err) {
+        console.error(`[pii-guard] failed to resolve ${toolName}: ${err?.message ?? err}`);
+        continue;
+      }
       if (!original || typeof original.execute !== "function") continue;
       try {
         disposers.push(actx.tools.register({
@@ -642,12 +657,31 @@ export async function apply(ctx, options = {}) {
           const sid = agent?.session?.id;
           const b = displayBufs.get(sid);
           if (b && b.pending) {
-            const tail = b.pending.replace(PH_FULL, (ph) => phMap.get(ph) ?? ph);
+            const tail = restoreComplete(b.pending);
             frame.chunk = { type: "text-delta", index: Number.MAX_SAFE_INTEGER, text: tail };
             b.pending = "";
           }
           // 流结束即释放该会话的扣尾缓冲，避免长会话按 session 无限累积。
           displayBufs.delete(sid);
+          return;
+        }
+        if (frame.type === "chunk" && frame.chunk?.type === "block-end") {
+          const sid = agent?.session?.id;
+          const b = displayBufs.get(sid);
+          if (b) b.pending = "";
+          const block = frame.chunk.block;
+          if (block && (block.type === "text" || block.type === "reasoning")
+              && typeof block.text === "string") {
+            const shown = restoreComplete(block.text);
+            if (shown !== block.text) {
+              frame.chunk = { ...frame.chunk, block: { ...block, text: shown } };
+            }
+          }
+          return;
+        }
+        if (frame.type === "chunk" && frame.chunk?.type === "block-start") {
+          const b = displayBufs.get(agent?.session?.id);
+          if (b) b.pending = "";
           return;
         }
         if (frame.type !== "chunk" || frame.chunk?.type !== "text-delta"

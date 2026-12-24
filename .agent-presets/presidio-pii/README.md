@@ -1,14 +1,14 @@
 # presidio-pii — DSH Agent Preset
 
 为 DeepSeek Harness (DSH) 提供本地可逆 PII 脱敏能力。全程离线，零外部依赖
-（不装 spaCy/PyTorch，也不装 Python 包），运行时只需 Node ≥22.5 与 DSH 本体。
+（不装 spaCy/PyTorch，也不装 Python 包），核心只需 Node ≥22.5，DSH 0.3.0 插件需要 Node `^24.22.3 || >=26.13.1`。
 
 本目录包含**两种集成形态**，适用不同的 DSH 运行时：
 
 | 形态 | 文件 | 适用运行时 | 当前状态 |
 |------|------|-----------|---------|
-| **bundle 声明行 preset**（推荐，唯一正路） | `bundle/package.json` + `bundle/cordis.patch.yml` | dsh 0.2.x（本机实测 0.2.1-rc.5） | ✅ 已装并验证 |
-| 目录式预设（已废弃） | `agent.cordis.yml` + `preset.yml` + `skills/` | 仅旧版 dsh | ⚠️ dsh 0.2.x 不再读取该目录 |
+| **统一 bundle 声明行 preset**（推荐，唯一正路） | `plugins/dsh-presidio-pii/cordis.patch.yml` | dsh 0.3.0 | ✅ 已对齐 |
+| 目录式预设（已废弃） | `agent.cordis.yml` + `preset.yml` + `skills/` | 仅旧版 dsh | ⚠️ dsh 0.3.0 不再读取该目录 |
 | 数据目录配置源（活的） | `preset.json` | 全部版本 | ✅ `entity_types` / `config` 由 `node_pii/hooks.mjs` 读取 |
 
 > **要跑测试？直接看 [`START-HERE.md`](START-HERE.md)** —— 里面有可直接粘贴到新会话的启动提示词，
@@ -55,12 +55,12 @@ agent/assistant-stream 在显示侧还原占位符 → 用户看到明文
 详见 [`skills/presidio-pii/SKILL.md`](skills/presidio-pii/SKILL.md) 第五节。
 
 与透明拦截方案（`preset.json` 钩子）的关系：旧方案想在 **LLM 请求侧**改写 prompt/响应，
-dsh 0.2.x 的 LLM 请求深度冻结（扩展只读），没有该挂载点。现行方案改在**工具结果侧**
+dsh 0.3.0 的 LLM 请求深度冻结（扩展只读），没有该挂载点。现行方案改在**工具结果侧**
 强制脱敏——是运行时强制改写而非 agent 工作流里的显式步骤，不依赖模型自律。
 
 ### 部署
 
-> **⚠️ 重要**：`$DSH_HOME/.agent-presets/<id>/` 目录机制在 dsh 0.2.x **已废弃**——官方技能文档
+> **⚠️ 重要**：`$DSH_HOME/.agent-presets/<id>/` 目录机制在 dsh 0.2.x 起**已废弃**——官方技能文档
 > `editing-cordis-compositions` 明确「Nothing reads that directory any more」。把目录拷进去
 > **不会**出现在 preset 菜单。唯一正路是 bundle 声明行（下述步骤 1-2）。
 
@@ -79,12 +79,9 @@ dsh 0.2.x 的 LLM 请求深度冻结（扩展只读），没有该挂载点。�
      且不含 `tool-subagent-list-agents` / `modelSelectionSettings`（0.2.2-rc.1 起已移除/改名）。
    - GUI：重启后新建会话，Agent Preset 选择器应出现「PII 防护模式」且**不带「加载失败」徽标**。
 3. `$DSH_HOME/.agent-presets/presidio-pii/` 旧目录可删——官方迁移指引明确
-   「Install it, verify the row, then delete the legacy directory」。仓库内保留本目录作为权威源。
+   「Install it, verify the row, then delete the legacy directory」。仓库内以 `plugins/dsh-presidio-pii/cordis.patch.yml` 作为权威源。
 
-> **⚠️ 必须重启 DSH（GUI）**：dsh 0.2.x **没有 patch 热加载**。`patchReload: "live"` 只存在于
-> **web** profile 的 `package.json`，desktop profile 没有该字段；asar 全量检索中 `patchReload`
-> 零命中（它是 profile 声明字段，不是代码字符串）。改完 patch 必须重启 Electron 应用，
-> 只刷新浏览器无效。
+> **⚠️ 修改补丁后的生效方式**：以当前 profile 的 `patchReload` 配置为准——若为 `live`，插件监听器会随补丁重载生效；否则必须完全重启 DSH（只刷新浏览器无效）。desktop 与 web profile 的配置可能不同，修改后以实际 profile 声明与验证结果为准。
 
 已在 dsh 0.2.2-rc.1 上实测（2026-11-10 修复「加载失败」后）：
 `node tools/verify_preset_plugins.mjs` 全绿；`dsh --profile web --dump-config` exit 0、

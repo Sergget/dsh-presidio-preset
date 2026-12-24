@@ -182,12 +182,15 @@
   ].join('\n');
 
   function ensureStyle() {
-    if (typeof document === 'undefined') return;
-    if (document.getElementById('dsh-presidio-pii-style')) return;
+    if (typeof document === 'undefined') return () => {};
+    if (document.getElementById('dsh-presidio-pii-style')) return () => {};
     const style = document.createElement('style');
     style.id = 'dsh-presidio-pii-style';
     style.textContent = CSS;
     document.head.appendChild(style);
+    return () => {
+      style.remove();
+    };
   }
 
   function interpolate(template, values) {
@@ -209,15 +212,15 @@
 
       function installI18n(ctx) {
         ctx.inject(['locale'], (i18nCtx) => {
-          const locale = i18nCtx.locale;
-          const disposeZh = locale.register(NS, 'zh', I18N_ZH);
-          const disposeEn = locale.register(NS, 'en', I18N_EN);
-          t = locale.bind(NS);
-          return () => {
-            disposeEn();
-            disposeZh();
-            t = fallbackT;
-          };
+          i18nCtx.effect(() => {
+            const locale = i18nCtx.locale;
+            const dispose = locale.register(NS, { zh: I18N_ZH, en: I18N_EN });
+            t = locale.bind(NS);
+            return () => {
+              dispose();
+              t = fallbackT;
+            };
+          });
         });
       }
 
@@ -651,10 +654,7 @@
       exports.inject = ['slots'];
       exports.apply = (ctx) => {
         installI18n(ctx);
-        ctx.effect(() => {
-          ensureStyle();
-          return () => {};
-        });
+        ctx.effect(() => ensureStyle());
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: SECTION_ID,

@@ -96,20 +96,44 @@ function pickPath(args) {
   return args?.path ?? args?.file ?? args?.file_path ?? args?.dir ?? args?.directory;
 }
 
-function resolveTarget(ctx, args) {
+function locateWorkingDirectory(ctx) {
+  if (!ctx || typeof ctx.get !== 'function') return null;
+  try {
+    const service = ctx.get('workingDirectory');
+    return service && typeof service.ensure === 'function' ? service : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveCwd(ctx, exec) {
+  if (exec?.agent) {
+    const service = locateWorkingDirectory(ctx);
+    if (service) {
+      const cwd = await service.ensure(exec.agent, exec?.signal);
+      if (typeof cwd === 'string' && cwd) return cwd;
+    }
+  }
+  if (typeof exec?.cwd === 'string' && exec.cwd) return exec.cwd;
+  if (typeof exec?.host?.cwd === 'string' && exec.host.cwd) return exec.host.cwd;
+  if (typeof ctx?.cwd === 'string' && ctx.cwd) return ctx.cwd;
+  return process.cwd();
+}
+
+async function resolveTarget(ctx, args, exec) {
   const raw = pickPath(args);
   if (typeof raw !== 'string' || raw.trim().length === 0) {
     throw new Error('path is required');
   }
   if (isAbsolute(raw)) return raw;
-  const cwd = ctx?.cwd ?? process.cwd();
+  const cwd = await resolveCwd(ctx, exec);
   return resolvePath(cwd, raw);
 }
 
-export async function readRedacted(ctx, args) {
+export async function readRedacted(ctx, args, exec) {
   let target;
   try {
-    target = resolveTarget(ctx, args);
+    target = await resolveTarget(ctx, args, exec);
   } catch (err) {
     return safeError(err, 'read_redacted');
   }
@@ -139,10 +163,10 @@ function countPlaceholders(text) {
   return (text.match(PH_SRC_RE) || []).length;
 }
 
-export async function writeRaw(ctx, args) {
+export async function writeRaw(ctx, args, exec) {
   let target;
   try {
-    target = resolveTarget(ctx, args);
+    target = await resolveTarget(ctx, args, exec);
   } catch (err) {
     return safeError(err, 'write_raw');
   }
@@ -257,10 +281,10 @@ export async function restoreText(ctx, args) {
   }
 }
 
-export async function listDir(ctx, args) {
+export async function listDir(ctx, args, exec) {
   let target;
   try {
-    target = resolveTarget(ctx, args ?? {});
+    target = await resolveTarget(ctx, args ?? {}, exec);
   } catch (err) {
     return safeError(err, 'ls');
   }
@@ -298,8 +322,8 @@ const byName = {
   ls: listDir,
 };
 
-function toolDefinition(toolName, description, parameters) {
-  return {
+function toolDefinition(pluginCtx, toolName, description, parameters, options = {}) {
+  const definition = {
     name: toolName,
     description,
     parameters,
@@ -310,61 +334,75 @@ function toolDefinition(toolName, description, parameters) {
       ],
     },
     async execute(args, exec) {
-      return byName[toolName](exec?.ctx ?? exec, args ?? {});
+      const ctx = pluginCtx ?? exec?.ctx ?? exec;
+      return byName[toolName](ctx, args ?? {}, exec);
     },
   };
+  if (options.readOnly) definition.isConcurrencySafe = () => true;
+  return definition;
 }
 
-export const TOOL_DEFS = [
-  toolDefinition(
-    'read_redacted',
-    '读取文本文件并返回 PII 脱敏后的内容（敏感值以 ⟦PII:TYPE:NNNN⟧ 占位符呈现）。这是本 preset 唯一的读取入口。',
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        path: { type: 'string', description: '要读取的文件路径（绝对路径或相对当前工作目录）。' },
+export function buildToolDefs(pluginCtx) {
+  return [
+    toolDefinition(
+      pluginCtx,
+      'read_redacted',
+      '读取文本文件并返回 PII 脱敏后的内容（敏感值以 ⟦PII:TYPE:NNNN⟧ 占位符呈现）。这是本 preset 唯一的读取入口。',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', description: '要读取的文件路径（绝对路径或相对当前工作目录）。' },
+        },
+        required: ['path'],
       },
-      required: ['path'],
-    },
-  ),
-  toolDefinition(
-    'write_raw',
-    '把文本写入文件（只写明文，绝不写 ⟦PII:TYPE:NNNN⟧ 占位符）。若 text 中含占位符，会先自动尝试还原成明文；仍有无法还原的占位符时将拒绝写入并报错——此时请改用 read_redacted 重新读取源文件，基于其返回的脱敏文本编辑后再写。写入后会读回校验，verified=false 表示写盘异常。',
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        path: { type: 'string', description: '目标文件路径。' },
-        text: { type: 'string', description: '要写入的完整文本内容。' },
+      { readOnly: true },
+    ),
+    toolDefinition(
+      pluginCtx,
+      'write_raw',
+      '把文本写入文件（只写明文，绝不写 ⟦PII:TYPE:NNNN⟧ 占位符）。若 text 中含占位符，会先自动尝试还原成明文；仍有无法还原的占位符时将拒绝写入并报错——此时请改用 read_redacted 重新读取源文件，基于其返回的脱敏文本编辑后再写。写入后会读回校验，verified=false 表示写盘异常。',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', description: '目标文件路径。' },
+          text: { type: 'string', description: '要写入的完整文本内容。' },
+        },
+        required: ['path', 'text'],
       },
-      required: ['path', 'text'],
-    },
-  ),
-  toolDefinition(
-    'restore',
-    '把文本中的 ⟦PII:TYPE:NNNN⟧ 占位符还原成原始敏感值。只读展示工具：仅供最终交付给用户查看，不得用于生成写回文件的内容（write_raw 会自行处理还原，且拒绝写入含占位符的文本）。若返回带 warning，表示有占位符无映射、无法还原。',
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        text: { type: 'string', description: '含占位符的文本。' },
+    ),
+    toolDefinition(
+      pluginCtx,
+      'restore',
+      '把文本中的 ⟦PII:TYPE:NNNN⟧ 占位符还原成原始敏感值。只读展示工具：仅供最终交付给用户查看，不得用于生成写回文件的内容（write_raw 会自行处理还原，且拒绝写入含占位符的文本）。若返回带 warning，表示有占位符无映射、无法还原。',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          text: { type: 'string', description: '含占位符的文本。' },
+        },
+        required: ['text'],
       },
-      required: ['text'],
-    },
-  ),
-  toolDefinition(
-    'ls',
-    '列出目录条目（只返回文件名，不含目录结构）。超过 500 条会截断并回报 truncated=true。',
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        path: { type: 'string', description: '目录路径，默认当前工作目录。' },
+      { readOnly: true },
+    ),
+    toolDefinition(
+      pluginCtx,
+      'ls',
+      '列出目录条目（只返回文件名，不含目录结构）。超过 500 条会截断并回报 truncated=true。',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', description: '目录路径，默认当前工作目录。' },
+        },
       },
-    },
-  ),
-];
+      { readOnly: true },
+    ),
+  ];
+}
+
+export const TOOL_DEFS = buildToolDefs(undefined);
 
 let enginePromise;
 async function engineFor(paths) {
@@ -414,7 +452,7 @@ export async function apply(ctx, config = {}) {
       throw new Error(`PII engine unavailable: ${err?.message ?? String(err)}`);
     });
   }
-  for (const def of TOOL_DEFS) ctx.tools.register(def);
+  for (const def of buildToolDefs(ctx)) ctx.tools.register(def);
 }
 
 export function createGuardFsTools({ redact, restore } = {}) {

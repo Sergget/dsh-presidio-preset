@@ -4,16 +4,17 @@
 
 面向 DeepSeek Harness (DSH) 的本地化、轻量、可逆 PII（个人可识别信息）脱敏与还原中间件。借鉴 Microsoft Presidio 的模块化架构，全程离线运行于 CPU，不依赖任何重型 ML 组件（无需 spaCy/PyTorch，也不依赖 Python），依靠优化的正则表达式、校验位算法与词典查表完成识别。
 
-运行时全部是零依赖 ESM：`packages/core/`（`@dsh-pii/core`）下 8 个引擎模块、词表与规则库，加上 `plugins/dsh-presidio-pii/` 统一插件包。只需 Node ≥22.5（用到内置 `node:sqlite`）与 DSH 本体。
+运行时全部是零依赖 ESM：`packages/core/`（`@dsh-pii/core`）下 8 个引擎模块、词表与规则库，加上 `plugins/dsh-presidio-pii/` 统一插件包。核心与 CLI 只需 Node ≥22.5（用到内置 `node:sqlite`）；DSH 0.3.0 插件要求 Node `^24.22.3 || >=26.13.1`（与 DSH 运行时一致）。
 
 ## 特性
 
 - **多实体识别**：中文人名、身份证号（18 位含校验位、15 位旧版）、手机与座机号、邮箱、统一社会信用代码、银行卡（Luhn 校验；校验失败降级保留而非丢弃）、护照、车牌号、IP/MAC 地址、省/市/县级行政区（`LOCATION`）、组织机构（`ORGANIZATION`）以及职位（`JOB_TITLE`）。另设名单型识别通道：显式名单链里的罕见姓、复姓、含「之/同/也」的三字名、带「（26）」学号后缀均覆盖，且不放松通用人名过滤。
-- **工具结果整体重渲染**：对带 `presentationMeta` 的工具（如新版 `read` 卡片），DSH 的 post-execute 守卫会替换 canonical `value`，由 `render()` 与 `presentationMeta()` 从脱敏后的值重新生成——模型上下文、session log 的 `meta`、GUI 卡片拿到的是同一份占位符，不再出现「正文已脱敏、卡片仍留原文」。
+- **工具结果整体重渲染**：对带 `presentationMeta` 的工具（如新版 `read` 卡片），DSH 的 post-execute 守卫会替换 canonical `value`，由 `render()` 与 `presentationMeta()` 从脱敏后的值重新生成——模型上下文、session log 的 `meta`、GUI 卡片拿到的是同一份占位符，不再出现「正文已脱敏、卡片仍留原文」。DSH 0.3.0 下还会按 `exec.definition.output.presentationMeta` 识别带元数据的工具。
+- **DSH 0.3.0 运行时对齐**：manifest 使用顶层 `engines.dsh: ^0.3.0-rc.5`；安全文件工具通过 `workingDirectory.ensure(agent, signal)` 解析会话工作目录；写入侧 shadow 按 `ctx.tools.get(name, agent)` 作用域解析；设置页 API 显式 `auth: 'required'` 并校验 owner peer；助手流按 0.3.0 协议在 `block-end` 还原文本块并正确处理跨块边界。
 - **四件套安全文件面**：900 多行的 shell/直读面收窄为 4 个工具——`read_redacted`（唯一读入口，返回占位符）、`write_raw`（只写明文，拒绝写入含占位符的文本）、`restore`（只读展示还原）、`ls`（只列文件名）。
 - **自定义规则**：用 JSON 正则模板扩展识别——环境变量 `PII_DSH_CUSTOM_RULES`，或 DSH preset 的 `config.custom_rules_path`。详见[自定义规则](#自定义规则)。
-- **设置页里自己加屏蔽词**：`plugins/dsh-presidio-pii` 在 DSH 设置页提供「PII 防护」**一个菜单**，屏蔽词与防护配置在同一页内分区管理。屏蔽词分区直接输入词或短语即可，保存后 **1 秒内**生效（无需重启）。词条写入数据目录的 `user_terms_rules.json`（`entity_type` 为 `USER_TERM`、按字面匹配），由 `config.custom_rules_path` 接线到引擎；写接口只接受本机同源请求（loopback + `Sec-Fetch-Site`/Origin 校验），上限 500 条、单条 200 字符。
-- **PII 防护配置**：同一个「PII 防护」菜单内还提供 4 项 P0/P1 配置——显示还原模式（`full`/`mask`/`off`）、服务异常时的 fail-open 策略（仅排障）、Shell 守卫总开关、Shell 命令白名单（正则，保存前校验）。配置写入 `guard-settings.json`（被 gitignore、不含 PII），**下一次工具调用即生效**（无需重启）；字段缺失时回退到进程启动时的环境变量。保存接口要求本机同源请求且带合法会话 cookie，非法正则或显示模式会被拒绝。
+- **设置页里自己加屏蔽词**：`plugins/dsh-presidio-pii` 在 DSH 设置页提供「PII 防护」**一个菜单**，屏蔽词与防护配置在同一页内分区管理。屏蔽词分区直接输入词或短语即可，保存后 **1 秒内**生效（无需重启）。词条写入数据目录的 `user_terms_rules.json`（`entity_type` 为 `USER_TERM`、按字面匹配），由 `config.custom_rules_path` 接线到引擎；写接口只接受本机同源请求（loopback + `Sec-Fetch-Site`/Origin 校验），0.3.0 下还要求 WebServer 认证后的 owner peer，上限 500 条、单条 200 字符。
+- **PII 防护配置**：同一个「PII 防护」菜单内还提供 4 项 P0/P1 配置——显示还原模式（`full`/`mask`/`off`）、服务异常时的 fail-open 策略（仅排障）、Shell 守卫总开关、Shell 命令白名单（正则，保存前校验）。配置写入 `guard-settings.json`（被 gitignore、不含 PII），**下一次工具调用即生效**（无需重启）；字段缺失时回退到进程启动时的环境变量。保存接口要求本机同源请求、合法会话 cookie 与 owner peer，非法正则或显示模式会被拒绝。
 - **写法容错**：全角数字字母、数字内插值（`138 0013 8000`）、换行截断的证件号、带空格的姓名，识别前统一归一化，非标准写法同样能命中，且还原仍映射回原文。
 - **词边界过滤**：每个命中都必须落在词边界上，词内片段一律丢弃（`内容要求` 里的 `容要求`、`所有部门` 里的 `所有部`、`图书馆` 里的 `书馆`）。
 - **可逆脱敏**：用抗碰撞的 Unicode 占位符替换敏感数据（如 `⟦PII:ID_NUMBER:0001⟧`）。
@@ -30,10 +31,10 @@
 
 > **安全默认值（fail-closed）**：脱敏引擎异常时，守卫插件**默认阻断相关工具调用**，不放行明文——宁可暂时不可用，也不泄漏 PII。设置页的「失败时透传（fail-open）」仅用于排障，开启后异常会放行原文，**显著降低防护**，排查完请立即关闭。
 
-**运行时要求**：**Node ≥22.5**（`node:sqlite` 内置）。安装前先确认：
+**运行时要求**：核心与 CLI 需要 **Node ≥22.5**（`node:sqlite` 内置）；安装到 DSH 0.3.0 的插件需要 **Node `^24.22.3 || >=26.13.1`**（与 DSH 运行时一致）。安装前先确认：
 
 ```powershell
-node --version   # 必须 ≥ v22.5
+node --version   # DSH 0.3.0 需 ^24.22.3 或 >=26.13.1
 ```
 
 ### 一键安装（推荐）
@@ -290,12 +291,12 @@ node tests/js/plugin_unified.mjs         # 插件集成
 - **`docs/RESEARCH-pii-protection.md`**：研究总纲（未实施）——识别层规则库化 × 通道层极简工具面。
 - **`docs/SECURITY-NOTES.md`**：安全边界与已知风险。部署前必读。
 - **`docs/ISSUES.md`**：已知问题清单（可复现的缺陷与能力缺口，含复现命令、根因、修法建议）。
-- **`.agent-presets/presidio-pii/`**：DeepSeek Harness (DSH) agent preset 集成，两种形态并存：
-  - **`bundle/cordis.patch.yml`（权威源）**：dsh 0.2.x 实际加载的预设补丁，插件清单、
-    工具开关、persona 前缀都在这里。改预设行为**只改这个文件**。
-  - `agent.cordis.yml` + `preset.yml` + `skills/presidio-pii/SKILL.md`：**legacy 形态**，
-    仅供历史追溯与旧版 harness 参考。dsh 0.2.x 不读取 `agent.cordis.yml`。**不要
-    把它当作配置来源**——改了不会生效，这是一个已知的维护陷阱。
+- **`.agent-presets/presidio-pii/`**：DeepSeek Harness (DSH) agent preset 的 legacy 历史目录：
+  - `plugins/dsh-presidio-pii/cordis.patch.yml`（权威源）：DSH 0.3.0 实际加载的预设补丁，
+    插件清单、工具开关、persona 前缀都在这里。改预设行为**只改这个文件**。
+  - 本目录下的 `bundle/cordis.patch.yml`、`agent.cordis.yml`、`preset.yml` 与
+    `skills/presidio-pii/SKILL.md` 仅供历史追溯与旧版 harness 参考。DSH 0.3.0 不读取
+    `agent.cordis.yml`。**不要把它们当作配置来源**——改了不会生效，这是一个已知的维护陷阱。
   - `preset.json`：数据目录里的活配置源。`entity_types`、`config.whitelist_path`、
     `config.custom_rules_path` 由 `packages/core/src/hooks.mjs` 读取，设置页会写它。
 - **`plugins/dsh-presidio-pii/`**：统一插件包（Host + Client）。含 guard（`tools/post-execute`

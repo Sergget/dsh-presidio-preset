@@ -22,10 +22,14 @@ process.env.PII_GUARD_SHELL_ALLOWLIST = "(";
 const { apply } = await import(pathToFileURL(pluginPath).href);
 
 const handlers = {}; // event-name -> listener
+const toolGetScopes = [];
 const mockCtx = {
   on: (evt, fn) => { handlers[evt] = fn; },
   tools: {
-    get: (name) => mockDefinitions[name],
+    get: (name, scope) => {
+      toolGetScopes.push({ name, scope });
+      return mockDefinitions[name];
+    },
   },
 };
 // 模拟原工具 definition + 记录 execute 实际收到的参数
@@ -75,7 +79,8 @@ async function runTool(tool, text, opts = {}) {
   // content 从 result 取；这样 value 重渲染分支才能触发。
   const decision = { kind: "accept" };
   let res = await handler(
-    { name: tool, args: opts.args ?? {} },
+    { name: tool, args: opts.args ?? {},
+      ...(opts.definition !== undefined ? { definition: opts.definition } : {}) },
     { content: [block],
       ...(opts.meta !== undefined ? { meta: opts.meta } : {}),
       ...(opts.value !== undefined ? { value: opts.value } : {}),
@@ -245,6 +250,24 @@ async function runTool(tool, text, opts = {}) {
         JSON.stringify(res));
 }
 
+// 13e. 0.3.0 presentationMeta 工具：即使 result.meta 尚未投影（undefined），
+// 也走 value 重渲染，避免 canonical value 里的原文漏进持久化结果。
+{
+  const definition = {
+    name: "custom_tool",
+    output: { presentationMeta: () => ({ title: "custom" }) },
+  };
+  const res = await runTool("custom_tool", "张伟 13800138000", {
+    value: { a: "张伟 13800138000" },
+    definition,
+  });
+  check("presentationMeta 工具无 meta 也走 value 重渲染",
+        res.kind === "accept" && res.value?.a?.includes("⟦PII:PERSON:")
+        && !Object.hasOwn(res, "content")
+        && !JSON.stringify(res).includes("13800138000"),
+        JSON.stringify(res));
+}
+
 // 14. 非法 allowlist 正则: 插件仍加载且 shell 照常拦截（不得静默放行）
 {
   const res = await runTool("pwsh", "Write-Output 张伟 13800138000");
@@ -264,7 +287,13 @@ async function runTool(tool, text, opts = {}) {
     },
     effect: (fn) => { effects.push(fn); },
   };
-  await handlers["agent/created"]({ agent: { ctx: agentCtx } });
+  const agentObj = { ctx: agentCtx };
+  const beforeScopes = toolGetScopes.length;
+  await handlers["agent/created"]({ agent: agentObj });
+  const scopedGets = toolGetScopes.slice(beforeScopes).filter((g) => g.name === "write" || g.name === "edit");
+  check("写入侧按 agent 作用域解析原工具（0.3.0）",
+        scopedGets.length === 2 && scopedGets.every((g) => g.scope === agentObj),
+        JSON.stringify(scopedGets.map((g) => ({ name: g.name, scoped: g.scope === agentObj }))));
   check("写入侧注册 write/edit wrapper",
         registered.filter((d) => ["write", "edit"].includes(d.name)).length === 2,
         registered.map((d) => d.name).join(","));
