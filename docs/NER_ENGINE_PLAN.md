@@ -86,7 +86,7 @@
   address 独立标记）——对脱敏场景反而有利（多脱不漏）。
 - government 与 organization/company 边界在模型里有混淆（软件学报 2021 指出 CLUENER 内部
   org/gov/company 混淆度高）——本项目三者同映射 ORGANIZATION，不受影响。
-- 模型文件不入 git 仓库（体积），放 `E:\Coding\dsh_home\data\presidio-pii\models\`，
+- 模型文件不入 git 仓库（体积），放 `E:\Code\dsh_home\data\presidio-pii\models\`，
   config 用路径引用。
 - 证据等级说明：模型 F1 数字来自 CLUENER2020 leaderboard 与论文（arXiv:2001.04351），延迟为
   BERT-base CPU 量化模型的常规量级估计，P4 实测后修正。
